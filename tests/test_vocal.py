@@ -1,3 +1,4 @@
+import pathlib
 import numpy as np
 from scipy import signal
 
@@ -95,3 +96,17 @@ def test_reverb_estimate_detects_tail():
     tail_dry, _ = vocal.reverb_estimate(dry, sr)
     tail_wet, _ = vocal.reverb_estimate(dry + wet, sr)
     assert tail_dry is None or tail_wet > tail_dry + 10
+
+
+def test_file_mix_evens_out_level_and_tames_s(tmp_path):
+    import soundfile as sf
+    from sillon import vocal_render
+    v = fake_voice(secs=12)
+    v[: len(v) // 2] *= 0.3                                   # moitie de la prise beaucoup plus faible
+    src = tmp_path / "voix.wav"
+    sf.write(str(src), v, 44100)
+    r = vocal_render.mix_file(src, tmp_path / "out", "rap moderne")
+    before, after = r["info"]["level_variation_db"]
+    assert after < before                                     # niveau plus regulier
+    assert r["info"]["deesser_max_db"] > 0                    # les S sifflants ont ete traites
+    assert pathlib.Path(r["vocal_mixed"]).exists()
