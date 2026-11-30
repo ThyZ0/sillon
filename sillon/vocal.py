@@ -117,21 +117,23 @@ def plan(meas, style, chain):
         low = meas.get("bands_db_rel", {}).get("sub", -40)
         hpf = st["hpf"] + (20 if low > -22 else 0)
         eq(1, freq=hpf, why="coupe le grave inutile (sub mesure %.0f dB rel.)" % low)
-        mud = float(np.clip(dev.get("bas-medium", 0) * 0.7, -6, 2))
+        mud = float(np.clip(dev.get("bas-medium", 0) * 0.6, -4, 2))
         if abs(mud) >= 1:
             eq(2, level=mud, freq=300, width=45, why="bas-medium %+.1f dB par rapport a la cible %s" % (-dev["bas-medium"], style))
-        res = [r for r in meas.get("resonances_hz", []) if 150 <= r["hz"] <= 6000][:2]
+        # seulement les resonances FIXES (presentes quelle que soit la note chantee), coupe douce : on corrige,
+        # on ne creuse pas la voix (le spectre moyen d'une voix chantee montre surtout ses notes)
+        res = [r for r in meas.get("stable_resonances", []) if 150 <= r["hz"] <= 6000][:2]
         for k, r in enumerate(res):
-            eq(3 + k, level=-min(6.0, 1.5 + r["excess_db"] * 0.5), freq=r["hz"], width=12,
-               why="resonance mesuree a %d Hz (+%.1f dB au-dessus de son voisinage)" % (r["hz"], r["excess_db"]))
-        pres = float(np.clip(dev.get("presence", 0) * 0.7, -4, 5))
+            eq(3 + k, level=-2.5, freq=r["hz"], width=18,
+               why="resonance fixe a %d Hz (presente %d %% du temps, quelle que soit la note)" % (r["hz"], r["presence"] * 100))
+        pres = float(np.clip(dev.get("presence", 0) * 0.6, -3, 3))
         if abs(pres) >= 1:
             eq(5, level=pres, freq=4000, width=40, why="presence %+.1f dB vs cible (intelligibilite)" % (-dev["presence"]))
         sib = (meas.get("sibilance") or {}).get("sibilant_frames_ratio", 0)
         if sib > 0.08:
             eq(6, level=-min(6.0, 2 + sib * 20), freq=7000, width=30,
                why="sibilances sur %.0f %% des passages forts (adoucit les S)" % (sib * 100))
-        air = float(np.clip(dev.get("air", 0) * 0.6, -6, 5))
+        air = float(np.clip(dev.get("air", 0) * 0.6, -4, 4))
         if abs(air) >= 1:
             eq(7, level=air, freq=12000, why="air %+.1f dB vs cible %s" % (-dev["air"], style))
     if comp_slot is None:

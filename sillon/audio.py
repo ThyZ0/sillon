@@ -130,6 +130,32 @@ def resonances(f, p, lo=120, hi=10000):
     return [{"hz": h, "excess_db": e} for h, e in out[:6]]
 
 
+def stable_resonances(x, sr, chunk_s=1.0, min_presence=0.7, sung_pcs=None):
+    """Resonances FIXES (piece, micro, nasalite) : pics qui restent au meme endroit quand la melodie bouge.
+    Sur une voix chantee, les pics du spectre moyen sont surtout les NOTES chantees : on les exclut
+    (pics a moins de 35 cents d'une note dont la classe de hauteur est tres chantee)."""
+    mono = x.mean(1) if x.ndim > 1 else x
+    n = int(chunk_s * sr)
+    chunks = [mono[i:i + n] for i in range(0, len(mono) - n, n) if np.sqrt(np.mean(mono[i:i + n] ** 2)) > 1e-3]
+    if len(chunks) < 4:
+        return []
+    found = []
+    for c in chunks:
+        f, p = signal.welch(c, sr, nperseg=4096)
+        found.append({r["hz"] for r in resonances(f, p, 150, 8000)} if True else set())
+    allf = sorted({h for s in found for h in s})
+    out = []
+    for h in allf:
+        pres = sum(any(abs(np.log2(h2 / h)) < 1 / 24 for h2 in s) for s in found) / len(found)
+        if pres < min_presence or any(abs(np.log2(o["hz"] / h)) < 1 / 24 for o in out):
+            continue
+        midi = 69 + 12 * np.log2(h / 440)
+        if sung_pcs is not None and abs(midi - round(midi)) < 0.35 and int(round(midi)) % 12 in sung_pcs:
+            continue  # c'est une note chantee, pas une resonance
+        out.append({"hz": int(h), "presence": round(pres, 2)})
+    return out[:3]
+
+
 def sibilance(mono, sr):
     """Part des trames de 20 ms ou la bande 5-9 kHz domine fortement la bande 300 Hz-3 kHz."""
     if sr < 20000:

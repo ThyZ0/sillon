@@ -628,6 +628,15 @@ class Engine:
             if dry.get("silence"):
                 raise ValueError("voix muette pendant l'ecoute : choisis une position ou la voix chante (`position`)")
             st = vocal.pick_style(style)
+            try:  # resonances fixes, en excluant les notes chantees
+                xd, srd = audio.load(dry["capture_file"])
+                v = audio.analyze_vocal(xd, srd)
+                hist = v.get("pitch_classes_histogram") or {}
+                from .reference import NOTES
+                top = sorted(hist, key=hist.get, reverse=True)[:6]
+                dry["stable_resonances"] = audio.stable_resonances(xd, srd, sung_pcs={NOTES.index(n) for n in top})
+            except Exception:
+                dry["stable_resonances"] = []
             p = vocal.plan(dry, st, chain)
             # parametres reperes par leur sens (FR/EN) sur les vrais plugins
             maps = {}
