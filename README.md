@@ -98,6 +98,23 @@ Les prods sont enregistrées dans `Documents\Sillon Prods\<nom>\`. Le chat affic
 le dossier. La préécoute sert de maquette : le son final vient des instruments de FL que tu charges sur les channels
 importés.
 
+## Mix vocal guidé par la mesure
+
+`plan_vocal_mix` simule et `mix_vocal` applique. Sillon procède ainsi :
+1. Il coupe un instant les effets de la piste pour écouter la **voix sèche**.
+2. Il la compare à un **profil tonal cible par style** : rap moderne, aérien, intime, sombre, agressif ou lofi.
+3. Il calcule les réglages sur ta chaîne existante :
+   - Fruity Parametric EQ 2 : passe-haut, boue, résonances mesurées, présence, sibilances, air ;
+   - Fruity Compressor : seuil réglé selon le facteur de crête ;
+   - Reeverb 2 : déclin, pré-délai, coupe-bas, dose.
+4. Il applique avec vérification. Un snapshot est pris avant, donc tout s'annule en un clic.
+5. Il **réécoute** et rend un verdict avant/après : écart à la cible, sibilances, dynamique.
+6. Il **place la voix dans la prod** : il mesure la sonie de la voix seule et de la prod sans la voix, puis règle
+   le fader.
+
+Les paramètres sont reconnus par leur sens, en français comme en anglais. Testé sur signaux synthétiques ; sur le
+vrai FL, seules les cartes de paramètres de l'EQ 2 sont vérifiées pour l'instant.
+
 ## Outils avancés
 
 - **Mix Doctor** (`mix_doctor`) : mesure toutes les pistes, écoute le master, puis écoute chaque piste isolée.
