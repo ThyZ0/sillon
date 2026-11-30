@@ -22,21 +22,36 @@ allowed = set(job["pcs"])
 voiced = f0 > 0
 midi = np.zeros_like(f0)
 midi[voiced] = 69 + 12 * np.log2(f0[voiced] / 440.0)
+# hauteur brute lissee (15 ms) pour ne pas suivre le bruit de mesure, puis note visee AVEC HYSTERESIS :
+# on garde la note tant que la voix ne s'en eloigne pas de plus de 0.65 demi-ton (sinon la cible saute
+# sans arret entre deux notes quand la voix oscille, comme le ferait un mauvais autotune)
+from scipy.ndimage import median_filter
+mid_s = midi.copy()
+mid_s[voiced] = median_filter(midi[voiced], size=3)
 target = midi.copy()
-for i in np.where(voiced)[0]:
-    base = int(np.floor(midi[i]))
-    cands = [c for c in range(base - 2, base + 3) if c % 12 in allowed]
-    target[i] = min(cands, key=lambda c: abs(c - midi[i])) if cands else round(midi[i])
-corr = (target - midi) * job["strength"]
-a = np.exp(-5.0 / max(job["speed_ms"], 1.0))
-sm = np.zeros_like(corr)
-g = 0.0
-for i in range(len(corr)):
+cur = None
+for i in range(len(midi)):
     if not voiced[i]:
-        g = 0.0
+        cur = None
         continue
-    g = corr[i] + (g - corr[i]) * a
-    sm[i] = g
+    if cur is None or abs(mid_s[i] - cur) > 0.65:
+        base = int(np.floor(mid_s[i]))
+        cands = [c for c in range(base - 2, base + 3) if c % 12 in allowed]
+        cur = min(cands, key=lambda c: abs(c - mid_s[i])) if cands else round(mid_s[i])
+    target[i] = cur
+# comme un vrai autotune : on lisse la NOTE VISEE (vitesse de retune), puis on tire la voix dessus.
+# (lisser la correction la faisait courir derriere les micro-variations de la voix)
+a = np.exp(-5.0 / max(job["speed_ms"], 1.0))
+tsm = np.zeros_like(target)
+g = None
+for i in range(len(target)):
+    if not voiced[i]:
+        g = None
+        continue
+    g = midi[i] if g is None else target[i] + (g - target[i]) * a
+    tsm[i] = g
+sm = np.zeros_like(midi)
+sm[voiced] = (tsm[voiced] - midi[voiced]) * job["strength"]
 new_f0 = f0.copy()
 new_f0[voiced] = 440.0 * 2 ** ((midi[voiced] + sm[voiced] - 69) / 12)
 y = pw.synthesize(new_f0, sp, ap, fs, frame_period=5.0)

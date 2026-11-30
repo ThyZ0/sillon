@@ -806,7 +806,7 @@ class Engine:
               "mixee, et le mix complet si `beat` (instru) est donne, plus les reglages a reproduire dans FL. "
               "`reference` = artiste/morceau dont imiter le traitement de voix.",
               {"vocal": S, "beat": S, "style": S, "reference": S, "bpm": N,
-               "autotune": {"type": "object", "description": "{key: tonalite (sinon detectee), strength: 0..1, speed_ms: 10 = hard tune .. 120 = naturel}"},
+               "autotune": {"type": "object", "description": "{key: tonalite (sinon celle de l'instru), speed_ms: 10-20 = hard tune, 60 = franc, 120 = naturel}"},
                "width": dict(N, description="doubles automatiques 0..1 (largeur de la voix)")}, ["vocal"])
         def mix_vocal_file(vocal, beat=None, style="", reference=None, bpm=None, autotune=None, width=None):
             from . import vocal_render, vocal as vc, produce

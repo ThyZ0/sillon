@@ -139,7 +139,7 @@ def level_variation(x):
     _, _, blocks = audio.loudness(x, SR)
     if blocks is None or not len(blocks):
         return None
-    act = blocks[blocks > blocks.max() - 25]
+    act = blocks[blocks > np.percentile(blocks, 90) - 15]  # seulement les passages reellement chantes
     return round(float(np.std(act)), 2) if len(act) > 3 else None
 
 
@@ -222,6 +222,7 @@ def process(x, s):
         echo = send.copy()
         for n in range(1, 5):
             dl[k * n:] += echo[: len(y) - k * n] * (d["feedback"] ** (n - 1))
+    clean["_dry_processed"] = y  # voix traitee AVANT les effets d'espace : c'est la que se mesure la regularite
     y = doubles(y, s.get("doubles", 0.0))
     out = y + wet * s["reverb"]["mix"] * 0.6 + dl * d["mix"] * 0.5
     return out, dict({"compression_db": round(gr, 1), "deesser_max_db": round(deess, 1)}, **clean)
@@ -236,6 +237,10 @@ def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=N
         from .produce import parse_key, MINOR, MAJOR
         from .reference import NOTES
         if tn.available():
+            if not autotune.get("key") and beat_path:  # la tonalite de l'instru est bien plus fiable que celle
+                from . import reference                  # deduite de la voix seule
+                kb = reference.analyze_style(str(beat_path))["key"]
+                autotune = dict(autotune, key=kb["name"])
             if autotune.get("key"):
                 kpc, minor = parse_key(autotune["key"])
             else:
@@ -245,9 +250,26 @@ def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=N
             pcs = [(kpc + d) % 12 for d in (MINOR if minor else MAJOR)]
             tuned = pathlib.Path(out_dir) / (pathlib.Path(vocal_path).stem + " - accordee.wav")
             tuned.parent.mkdir(parents=True, exist_ok=True)
-            tune_info = tn.tune(vocal_path, tuned, pcs, autotune.get("strength", 0.8), autotune.get("speed_ms", 60))
+            speed = float(autotune.get("speed_ms", 60))
+            before_c = audio.analyze_vocal(*audio.load(vocal_path)).get("tuning", {}).get("mean_abs_cents", 99)
+            if before_c < 12 and speed > 25:
+                # voix deja juste et pas d'effet "hard tune" demande : on n'y touche pas (on ne peut que l'abimer)
+                tune_info = {"skipped": "voix deja juste (%.1f cents d'ecart moyen)" % before_c}
+                tuned = None
+            else:
+                tuned = pathlib.Path(out_dir) / (pathlib.Path(vocal_path).stem + " - accordee.wav")
+                tuned.parent.mkdir(parents=True, exist_ok=True)
+                # force pleine, comme un vrai autotune : on regle le naturel par la VITESSE (une force partielle
+                # tire les notes a moitie et desaccorde)
+                tune_info = tn.tune(vocal_path, tuned, pcs, 1.0, speed)
+            if tuned is not None:
+                try:  # justesse REELLE, mesuree sur les fichiers avant/apres
+                    a_ = audio.analyze_vocal(*audio.load(tuned))["tuning"]["mean_abs_cents"]
+                    tune_info["justesse_mesuree_cents"] = [before_c, a_]
+                except Exception:
+                    pass
+                vocal_path = tuned
             tune_info["tonalite"] = NOTES[kpc] + ("m" if minor else "")
-            vocal_path = tuned
         else:
             tune_info = {"error": "autotune indisponible (pyworld absent de l'environnement 3.11)"}
     x, sr = audio.load(vocal_path)
@@ -272,7 +294,8 @@ def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=N
     voc_out = out_dir / ("%s - voix mixee.wav" % stem)
     peak = np.abs(y).max()
     sf.write(str(voc_out), (y / max(peak, 1.0) * 0.89).astype(np.float32), SR, subtype="PCM_24")
-    info["level_variation_db"] = [level_variation(x), level_variation(y)]
+    dry = info.pop("_dry_processed", y)
+    info["level_variation_db"] = [level_variation(x), level_variation(dry)]
     if tune_info:
         info["autotune"] = tune_info
     res = {"vocal_mixed": str(voc_out), "settings": s, "info": info,
