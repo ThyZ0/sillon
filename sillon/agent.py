@@ -34,15 +34,21 @@ class Conversation:
         if not exe:
             raise RuntimeError("Claude Code (commande `claude`) introuvable : installe-le et connecte-toi une fois.")
         mcp = self.engine.data / "mcp.json"
-        mcp.write_text(json.dumps({"mcpServers": {"sillon": {
-            "command": sys.executable, "args": ["-m", "sillon.mcp_proxy"], "env": {"PYTHONPATH": str(ROOT),
-            "SILLON_URL": "http://127.0.0.1:%s" % os.environ.get("SILLON_PORT", "7377")}}}}), "utf-8")
+        servers = {"sillon": {"command": sys.executable, "args": ["-m", "sillon.mcp_proxy"], "env": {
+            "PYTHONPATH": str(ROOT), "SILLON_URL": "http://127.0.0.1:%s" % os.environ.get("SILLON_PORT", "7377")}}}
+        allowed = ["mcp__sillon", "WebSearch", "WebFetch"]
+        # navigateur (Spectra, s'il est installe) : sert a remplir le formulaire du distributeur pour une sortie
+        spectra = pathlib.Path(os.environ.get("USERPROFILE", "")) / ".cargo" / "bin" / "spectra-server.exe"
+        if spectra.exists() and not os.environ.get("SILLON_NO_BROWSER"):
+            servers["spectra"] = {"command": str(spectra), "args": []}
+            allowed.append("mcp__spectra")
+        mcp.write_text(json.dumps({"mcpServers": servers}), "utf-8")
         work = self.engine.data / "workspace"
         work.mkdir(exist_ok=True)
         cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--include-partial-messages", "--mcp-config", str(mcp), "--strict-mcp-config",
                "--setting-sources", "project", "--append-system-prompt-file", str(PROMPT),
-               "--allowedTools", "mcp__sillon", "WebSearch", "WebFetch",
+               "--allowedTools", *allowed,
                "--tools", "WebSearch", "WebFetch"]
         if os.environ.get("SILLON_MODEL"):
             cmd += ["--model", os.environ["SILLON_MODEL"]]
