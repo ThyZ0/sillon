@@ -131,6 +131,21 @@ vrai FL, seules les cartes de paramètres de l'EQ 2 sont vérifiées pour l'inst
 - **Instance de test isolée** : `SILLON_PORT=7390 SILLON_NO_MIDI=1 SILLON_DATA=... SILLON_OUT=...
   pythonw -m sillon --headless`. Elle ne touche ni au port MIDI ni aux données de l'instance principale.
 
+## Séparation de pistes et relevé de morceaux
+
+- **`separate_stems`** sépare un morceau en voix, batterie, basse et instruments grâce à Demucs, qui tourne en local.
+  Il faut environ 100 s pour un morceau de 3 min sur le processeur. Les WAV sont rangés dans
+  `Sillon Prods\Pistes separees`, prêts à glisser dans FL.
+- **`transcribe_reference`** relève un morceau piste par piste, pour pouvoir le refaire :
+  - tempo et batterie, lus sur la piste batterie ;
+  - basse et 808, lues sur la piste basse ;
+  - mélodie et accords, lus sur la piste instruments ;
+  - tonalité, déduite du chroma et pondérée par la basse.
+- **Test réel sur « MNG Act 3 N°VII »** : 140 BPM, ré# mineur et basse Si / Do# / Ré# relevés correctement.
+  La mélodie passe de 2 notes lisibles sur le mix à 12 notes sur la piste séparée.
+- **Prérequis** : `pip install torch --index-url https://download.pytorch.org/whl/cpu` puis `pip install demucs`.
+  Sans ces paquets, le relevé se fait sur le mix complet et il est moins précis.
+
 ## Sortie sur les plateformes
 
 `prepare_release` prépare un package conforme aux exigences habituelles des distributeurs. Le package contient :
