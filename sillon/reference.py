@@ -67,13 +67,22 @@ def tempo_and_beats(env):
         val = at(lag) + 0.5 * at(lag / 2) + 0.5 * at(2 * lag) + 0.35 * at(4 * lag)
         w = np.exp(-0.5 * (np.log2(bpm / 120) / 0.9) ** 2)  # legere preference autour de 120
         cands.append((val * w, bpm))
-    bpm = max(cands)[1]
+    coarse = max(cands)[1]
+    # affinage : sur un morceau entier, 1 BPM d'erreur decale la grille de plusieurs temps.
+    # on garde le tempo (+-1.5 BPM, pas 0.02) et la phase dont la grille tombe le mieux sur les attaques.
+    smooth = np.convolve(env, np.ones(3) / 3, "same")
+    best = (-1, coarse, 0.0)
+    for bpm in np.arange(coarse - 1.5, coarse + 1.5, 0.02):
+        period = 60 * fps / bpm
+        for p in np.arange(0, period, 1.0):
+            idx = np.round(np.arange(p, len(env) - 1, period)).astype(int)
+            sc = smooth[idx].mean()
+            if sc > best[0]:
+                best = (sc, bpm, p)
+    _, bpm, phase = best
     period = 60 * fps / bpm
-    phases = np.arange(0, period, 0.5)
-    score = [env[np.round(np.arange(p, len(env) - 1, period)).astype(int)].sum() for p in phases]
-    phase = phases[int(np.argmax(score))]
     beats = np.arange(phase, len(env) - 1, period)
-    return round(float(bpm), 1), beats, period
+    return round(float(bpm), 2), beats, period
 
 
 def chroma(S, f):
@@ -133,6 +142,26 @@ def drum_grid(bands, beats, period, n_bars):
     return out
 
 
+def align_drums(grid):
+    """Recale la grille (rotation en 16e) : kick sur le 1, snare sur 2 et 4 ou sur 3 (backbeat / half-time)."""
+    k, s = np.array(grid["kick"]["probabilities"]), np.array(grid["snare"]["probabilities"])
+    if not k.any() and not s.any():
+        return grid
+    def score(r):
+        kk, ss = np.roll(k, -r), np.roll(s, -r)
+        return kk[0] + max(ss[4] + ss[12], ss[8] * 1.5) - 0.3 * (ss[0] + kk[4] * 0.5)
+    best = max(range(16), key=score)
+    if best == 0 or score(best) <= score(0) + 0.15:
+        return grid
+    out = {}
+    for name, v in grid.items():
+        p = list(np.roll(np.array(v["probabilities"]), -best))
+        out[name] = {"pattern": "".join("x" if q > 0.5 else "o" if q > 0.25 else "." for q in p),
+                     "probabilities": [round(float(q), 2) for q in p]}
+    out["realigned_by_16th_steps"] = best
+    return out
+
+
 def swing_amount(env, beats, period):
     """Decalage moyen des 16e paires (0 = droit, ~0.33 = triolet)."""
     offs = []
@@ -152,8 +181,16 @@ def analyze_style(path, title=None):
     sound = audio.analyze(x[: sr * 240], sr, title or pathlib.Path(path).name)
     y = signal.resample_poly(x.mean(1), SR, sr) if sr != SR else x.mean(1)
     f, S = stft(y)
-    bands = {"kick": flux(S, (f >= 30) & (f < 150)), "snare": flux(S, (f >= 1500) & (f < 5000)),
-             "hats": flux(S, f >= 7000)}
+    # separation harmonique/percussive (filtres medians) : la batterie s'analyse sur la partie percussive seule
+    from scipy.ndimage import median_filter
+    H = median_filter(S, size=(1, 17))
+    P = median_filter(S, size=(17, 1))
+    Pm = S * (P ** 2 / (P ** 2 + H ** 2 + 1e-12))
+    bands = {"kick": flux(Pm, (f >= 30) & (f < 150)), "snare": flux(Pm, (f >= 1500) & (f < 5000)),
+             "hats": flux(Pm, f >= 7000)}
+    nz = lambda e: e / (np.percentile(e, 99) + 1e-9)
+    # le clic du kick deborde dans la bande snare : on retire la part correlee au kick
+    bands["snare"] = np.maximum(0, nz(bands["snare"]) - 0.7 * nz(bands["kick"]))
     norm = lambda e: e / (np.percentile(e, 99) + 1e-9)
     # tempo : surtout kick + snare (les hats en croches/triolets creent des faux tempos)
     env = norm(bands["kick"]) + norm(bands["snare"]) + 0.3 * norm(flux(S, slice(None)))
@@ -194,11 +231,12 @@ def analyze_style(path, title=None):
         loops[k] = loops.get(k, 0) + 1
     prog = list(max(loops, key=loops.get)) if loops else []
     sub_heavy = float(np.mean([b["sub"] for b in bars])) > 0.25
+    drums = align_drums(drum_grid(bands, beats, period, n_bars))
     return {
         "title": title, "bpm": bpm, "bpm_alternatives": [round(bpm / 2, 1), round(bpm * 2, 1)],
         "key": key, "bars": n_bars, "time_signature": "4/4 (suppose)",
         "swing": swing_amount(bands["hats"], beats, period),
-        "drums_one_bar": drum_grid(bands, beats, period, n_bars),
+        "drums_one_bar": drums,
         "main_progression_4_bars": prog,
         "harmonic_rhythm_example": [b["chords"] for b in bars[:8]],
         "sections": sections,
