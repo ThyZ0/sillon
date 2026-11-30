@@ -230,14 +230,67 @@ def saw(f, t, detune=0.0):
     return 2 * ((f * 2 ** (detune / 1200) * t) % 1.0) - 1
 
 
-def synth(sound, pitch, dur, vel, glide_from=None):
-    """Renvoie un signal stereo pour une note."""
-    tail = {"pad": 0.6, "strings": 0.8, "keys": 0.5, "bell": 1.2, "pluck": 0.4, "808": 0.08, "sub": 0.05,
-            "lead": 0.2, "arp": 0.25}.get(sound, 0.3)
+def saw_aa(freq, n, detune=0.0, phase0=0.0):
+    """Dent de scie anti-repliement (polyBLEP) : moins de sifflements numeriques qu'une scie naive."""
+    f = freq * 2 ** (detune / 1200)
+    dt = min(f / SR, 0.45)
+    ph = (phase0 + np.arange(n) * dt) % 1.0
+    y = 2 * ph - 1
+    m = ph < dt
+    x = ph[m] / dt
+    y[m] -= x + x - x * x - 1
+    m = ph > 1 - dt
+    x = (ph[m] - 1) / dt
+    y[m] -= x * x + x + x + 1
+    return y
+
+
+def supersaw(f, n, voices=7, spread=18, seed=0):
+    rng = np.random.default_rng(seed)
+    l, r = np.zeros(n), np.zeros(n)
+    for v in range(voices):
+        d = (v - (voices - 1) / 2) / ((voices - 1) / 2) * spread
+        y = saw_aa(f, n, d, rng.random()) * (1.0 if v == voices // 2 else 0.7)
+        if v % 2:
+            l += y
+        else:
+            r += y
+    return l / voices * 2, r / voices * 2
+
+
+def karplus(f, n, damp=0.996, bright=0.6, seed=0):
+    """Corde pincee (Karplus-Strong) : pluck, guitare, harpe."""
+    rng = np.random.default_rng(seed)
+    N = max(2, int(SR / f))
+    x = np.zeros(n)
+    burst = rng.uniform(-1, 1, min(N, n))
+    x[:len(burst)] = lowpass(burst, 1500 + 9000 * bright)
+    a = np.zeros(N + 2)
+    a[0], a[N], a[N + 1] = 1.0, -damp * 0.5, -damp * 0.5
+    return signal.lfilter([1.0], a, x)
+
+
+def chorus(x, depth_ms=3.0, rate=0.7, mix=0.45):
+    """Chorus stereo (ligne a retard modulee), applique a une piste entiere."""
+    n = len(x)
+    t = np.arange(n)
+    out = x.copy()
+    for c, ph in ((0, 0.0), (1, np.pi / 2)):
+        d = (15 + depth_ms * np.sin(2 * np.pi * rate * t / SR + ph)) * SR / 1000
+        idx = np.clip(t - d, 0, n - 1)
+        out[:, c] = (1 - mix) * x[:, c] + mix * np.interp(idx, t, x[:, c])
+    return out
+
+
+def _synth(sound, pitch, dur, vel, glide_from=None):
+    """Renvoie un signal stereo pour une note (niveau brut, voir synth)."""
+    tail = {"pad": 0.7, "strings": 0.9, "keys": 0.8, "epiano": 0.8, "piano": 1.2, "bell": 1.8, "musicbox": 1.8,
+            "pluck": 0.6, "arp": 0.4, "guitar": 1.0, "808": 0.08, "sub": 0.05, "lead": 0.25, "flute": 0.25}.get(sound, 0.3)
     n = int((dur + tail) * SR)
     t = np.arange(n) / SR
     f = hz(pitch)
     a = vel / 127
+    seed = int(pitch * 131 + dur * 1000) % 9973
     if sound in ("808", "sub"):
         if glide_from is not None:
             fr = hz(glide_from) + (f - hz(glide_from)) * np.minimum(t / 0.06, 1)
@@ -248,29 +301,69 @@ def synth(sound, pitch, dur, vel, glide_from=None):
         y = np.tanh(y * e * (2.2 if sound == "808" else 1.0)) * 0.42  # ~ niveau du kick (mesure : +10 dB sinon)
         return np.stack([y, y], 1) * a
     if sound in ("pad", "strings"):
-        y = (saw(f, t, -9) + saw(f, t, 9) + 0.6 * saw(f, t, 0) + 0.4 * saw(f / 2, t))
-        y = lowpass(y, 2200 if sound == "pad" else 3200)
-        e = env_adsr(n, 0.25 if sound == "pad" else 0.45, 1.0, 0.8, tail / 2, dur)
-        l, r = y * e, lowpass(saw(f, t, 13) + saw(f, t, -4), 2200) * e
-        return np.stack([l, 0.5 * (l + r)], 1) * a * 0.18
-    if sound == "keys":
-        y = sum(np.sin(2 * np.pi * f * k * t) * np.exp(-t * (1.5 + 1.2 * k)) / k ** 1.3 for k in range(1, 7))
-        y *= env_adsr(n, 0.003, 9, 1, 0.12, dur)
-        return np.stack([y, y], 1) * a * 0.35
-    if sound in ("pluck", "arp"):
-        y = saw(f, t, 5) + saw(f, t, -5)
-        y = lowpass(y * np.exp(-t * 7), 1800 + 3000 * a)
-        y *= env_adsr(n, 0.002, 9, 1, 0.08, dur)
-        return np.stack([y, y * 0.92], 1) * a * 0.3
-    if sound == "bell":
-        y = np.sin(2 * np.pi * f * t + 3.5 * np.exp(-t * 3) * np.sin(2 * np.pi * f * 3.5 * t)) * np.exp(-t * 2.2)
-        y *= env_adsr(n, 0.002, 9, 1, 0.3, dur + 0.6)
-        return np.stack([y, y], 1) * a * 0.35
-    # lead
-    vib = 1 + 0.004 * np.sin(2 * np.pi * 5.5 * t) * np.minimum(t / 0.3, 1)
-    y = 0.6 * saw(f * vib, t) + 0.4 * np.sign(np.sin(2 * np.pi * f * vib * t))
-    y = lowpass(y, 3800) * env_adsr(n, 0.01, 0.4, 0.75, 0.15, dur)
-    return np.stack([y, y], 1) * a * 0.2
+        l, r = supersaw(f, n, 7, 14 if sound == "pad" else 10, seed)
+        fc = 1600 + 900 * a if sound == "pad" else 2800 + 1200 * a
+        e = env_adsr(n, 0.35 if sound == "pad" else 0.5, 1.0, 0.85, tail / 2, dur)
+        return np.stack([lowpass(l, fc), lowpass(r, fc)], 1) * e[:, None] * a * 0.16
+    if sound in ("keys", "epiano"):
+        # Rhodes : FM 1:1 avec indice qui decroit, petite "tine" aigue, tremolo stereo
+        idx = (1.2 + 1.8 * a) * np.exp(-t * 3.5)
+        y = np.sin(2 * np.pi * f * t + idx * np.sin(2 * np.pi * f * t))
+        y += 0.12 * a * np.sin(2 * np.pi * f * 7.1 * t) * np.exp(-t * 18)
+        y *= np.exp(-t * 0.9) * env_adsr(n, 0.002, 9, 1, 0.25, dur)
+        trem = 0.18 * np.sin(2 * np.pi * 4.5 * t)
+        return np.stack([y * (1 + trem), y * (1 - trem)], 1) * a * 0.32
+    if sound == "piano":
+        B = 0.0004
+        y = np.zeros(n)
+        bright = 0.5 + a
+        for k in range(1, 11):
+            fk = k * f * np.sqrt(1 + B * k * k)
+            if fk > SR * 0.45:
+                break
+            amp = (1 / k ** 1.25) * (bright ** (k / 4))
+            dec = np.exp(-t * (0.5 + 0.35 * k) * (1 + (pitch - 60) / 48))
+            y += amp * dec * (np.sin(2 * np.pi * fk * t) + 0.6 * np.sin(2 * np.pi * fk * 1.0007 * t))
+        rng = np.random.default_rng(seed)
+        ham = lowpass(rng.normal(0, 1, n) * np.exp(-t * 400), 3000) * 0.3 * a
+        y = (y + ham) * env_adsr(n, 0.001, 9, 1, 0.15, dur)
+        return np.stack([y, np.roll(y, 12)], 1) * a * 0.18
+    if sound in ("bell", "musicbox"):
+        # boite a musique / glockenspiel : partiels inharmoniques, aigus qui s'eteignent vite, attaque douce
+        y = np.zeros(n)
+        for ratio, amp, dec in ((1.0, 1.0, 1.6), (2.756, 0.32, 3.5), (5.404, 0.12, 6.0), (8.933, 0.05, 9.0)):
+            if f * ratio < SR * 0.45:
+                y += amp * np.sin(2 * np.pi * f * ratio * t) * np.exp(-t * dec)
+        y *= np.minimum(t / 0.004, 1)
+        y = lowpass(y, 7000)
+        return np.stack([y, np.roll(y, 90)], 1) * a * 0.3
+    if sound in ("pluck", "arp", "guitar"):
+        y = karplus(f, n, 0.997 if sound == "guitar" else 0.994, 0.35 if sound == "guitar" else 0.4 + 0.5 * a, seed)
+        if sound == "guitar":
+            y = y + 0.4 * signal.sosfilt(signal.butter(2, [90, 250], "bandpass", fs=SR, output="sos"), y)
+        y *= env_adsr(n, 0.001, 9, 1, 0.12, dur)
+        return np.stack([y, np.roll(y, 25)], 1) * a * 0.45
+    if sound == "flute":
+        vib = 1 + 0.005 * np.sin(2 * np.pi * 5.2 * t) * np.clip((t - 0.25) / 0.3, 0, 1)
+        ph = 2 * np.pi * np.cumsum(f * vib) / SR
+        rng = np.random.default_rng(seed)
+        breath = signal.sosfilt(signal.butter(2, [f * 0.8, min(f * 4, SR * 0.4)], "bandpass", fs=SR, output="sos"),
+                                rng.normal(0, 1, n)) * 0.25
+        y = (np.sin(ph) + 0.12 * np.sin(2 * ph) + breath) * env_adsr(n, 0.06, 0.3, 0.85, 0.12, dur)
+        return np.stack([y, y], 1) * a * 0.3
+    # lead : supersaw filtree + vibrato
+    l, r = supersaw(f, n, 7, 16, seed)
+    e = env_adsr(n, 0.008, 0.4, 0.8, 0.15, dur)
+    return np.stack([lowpass(l, 5200), lowpass(r, 5200)], 1) * e[:, None] * a * 0.14
+
+
+# niveaux calibres (mesures RMS par son) : une note de chaque instrument sort a ~0.07 RMS, les nappes a ~0.035
+LEVEL = {"lead": 3.5, "flute": 0.55, "bell": 1.1, "musicbox": 1.1, "piano": 0.8, "keys": 0.85, "epiano": 0.85,
+         "pluck": 2.4, "arp": 2.2, "guitar": 3.0, "pad": 2.0, "strings": 2.0}
+
+
+def synth(sound, pitch, dur, vel, glide_from=None):
+    return _synth(sound, pitch, dur, vel, glide_from) * LEVEL.get(sound, 1.0)
 
 
 def pitched_sample(smp, pitch, dur, vel, root=60):
@@ -554,7 +647,10 @@ def render(bp, ev, total_bars):
                 seg = y[: max(0, length - i)]
                 buf[i: i + len(seg)] += seg
                 last = p
-            if sound in ("pad", "strings", "bell", "pluck", "lead", "keys", "arp") and cfg.get("reverb", 0.25):
+            if sound in ("pad", "strings", "lead", "epiano", "keys") and cfg.get("chorus", True):
+                buf = chorus(buf)
+            if sound in ("pad", "strings", "bell", "musicbox", "pluck", "lead", "keys", "epiano", "piano", "arp",
+                         "guitar", "flute") and cfg.get("reverb", 0.25):
                 wet = signal.fftconvolve(buf, reverb_ir(2.2 if sound in ("pad", "strings") else 1.5), axes=0)[:length]
                 buf = buf + wet * float(cfg.get("reverb", 0.25))
         stems[inst] = buf * 10 ** (float(mixcfg.get(inst, 0)) / 20)
