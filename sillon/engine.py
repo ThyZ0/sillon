@@ -805,12 +805,14 @@ class Engine:
               "saturation douce, reverb avec une vraie reponse impulsionnelle FL, delay cale sur le tempo. Sort la voix "
               "mixee, et le mix complet si `beat` (instru) est donne, plus les reglages a reproduire dans FL. "
               "`reference` = artiste/morceau dont imiter le traitement de voix.",
-              {"vocal": S, "beat": S, "style": S, "reference": S, "bpm": N}, ["vocal"])
-        def mix_vocal_file(vocal, beat=None, style="", reference=None, bpm=None):
+              {"vocal": S, "beat": S, "style": S, "reference": S, "bpm": N,
+               "autotune": {"type": "object", "description": "{key: tonalite (sinon detectee), strength: 0..1, speed_ms: 10 = hard tune .. 120 = naturel}"},
+               "width": dict(N, description="doubles automatiques 0..1 (largeur de la voix)")}, ["vocal"])
+        def mix_vocal_file(vocal, beat=None, style="", reference=None, bpm=None, autotune=None, width=None):
             from . import vocal_render, vocal as vc, produce
             prof = reference_vocal_profile(reference) if reference else None
             st = vc.pick_style(style)
-            return vocal_render.mix_file(vocal, produce.OUT / "Mix voix", st, beat, prof, bpm)
+            return vocal_render.mix_file(vocal, produce.OUT / "Mix voix", st, beat, prof, bpm, autotune=autotune, width=width)
 
         @tool("balance_vocals", "write", "Equilibre des voix",
               "Equilibre TOUTES les voix : chaque piste est ecoutee en solo, puis placee selon son role (lead = reference, "

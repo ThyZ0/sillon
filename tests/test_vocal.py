@@ -110,3 +110,19 @@ def test_file_mix_evens_out_level_and_tames_s(tmp_path):
     assert after < before                                     # niveau plus regulier
     assert r["info"]["deesser_max_db"] > 0                    # les S sifflants ont ete traites
     assert pathlib.Path(r["vocal_mixed"]).exists()
+
+
+def test_autotune_corrects_pitch(tmp_path):
+    import soundfile as sf
+    from sillon import tune, vocal_render
+    if not tune.available():
+        return
+    sr = 44100
+    t = np.arange(int(0.5 * sr)) / sr
+    parts = [sum(np.sin(2 * np.pi * 440 * 2 ** ((n + 0.35 - 69) / 12) * k * t) / k for k in range(1, 10)) * np.hanning(len(t)) * 0.3
+             for n in [57, 60, 64, 62, 60, 57]]
+    sf.write(str(tmp_path / "fausse.wav"), np.concatenate(parts), sr)
+    r = vocal_render.mix_file(tmp_path / "fausse.wav", tmp_path / "out", "intime",
+                              autotune={"key": "Am", "strength": 1.0, "speed_ms": 15})
+    at = r["info"]["autotune"]
+    assert at["ecart_moyen_avant_cents"] > 25 and at["ecart_moyen_apres_cents"] < 8

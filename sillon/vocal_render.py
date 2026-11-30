@@ -79,6 +79,24 @@ def level_variation(x):
     return round(float(np.std(act)), 2) if len(act) > 3 else None
 
 
+def doubles(y, amount=0.5):
+    """Doubles automatiques : deux copies decalees (18/27 ms) et legerement desaccordees (+-8 cents), placees a
+    gauche et a droite, un peu filtrees. Elargit la voix sans la rendre floue au centre."""
+    if amount <= 0:
+        return y
+    m = y.mean(1)
+    out = y.copy()
+    for side, delay_ms, cents in ((0, 18, 8), (1, 27, -8)):
+        ratio = 2 ** (cents / 1200)
+        idx = np.arange(len(m)) * ratio
+        cp = np.interp(idx, np.arange(len(m)), m, right=0.0)
+        d = int(delay_ms * SR / 1000)
+        cp = np.concatenate([np.zeros(d), cp[:-d]])
+        cp = signal.sosfilt(signal.butter(2, [150, 9000], "bandpass", fs=SR, output="sos"), cp)
+        out[:, side] += cp * 0.45 * amount
+    return out
+
+
 def settings_for(meas, style, profile=None, bpm=None):
     st = vocal.STYLES[style if style in vocal.STYLES else "rap moderne"]
     dev, _ = vocal.band_deviation(meas.get("bands_db_rel", {}), style if style in vocal.STYLES else "rap moderne")
@@ -105,7 +123,8 @@ def settings_for(meas, style, profile=None, bpm=None):
                      "release_ms": st["release_ms"]},
             "sat": st["sat"] * 0.5, "reverb": {"ir": IR_BY_STYLE.get(style, "Small Rooms/IMP bedroom"), "mix": rev_mix,
                                                "predelay_ms": st["predelay_ms"]},
-            "delay": {"time_s": round(spb * 0.75, 3), "mix": st["delay"], "feedback": 0.3}}
+            "delay": {"time_s": round(spb * 0.75, 3), "mix": st["delay"], "feedback": 0.3},
+            "doubles": {"aerien": 0.6, "rap moderne": 0.35, "sombre": 0.4, "agressif": 0.5}.get(style, 0.0)}
 
 
 def process(x, s):
@@ -132,11 +151,34 @@ def process(x, s):
         echo = send.copy()
         for n in range(1, 5):
             dl[k * n:] += echo[: len(y) - k * n] * (d["feedback"] ** (n - 1))
+    y = doubles(y, s.get("doubles", 0.0))
     out = y + wet * s["reverb"]["mix"] * 0.6 + dl * d["mix"] * 0.5
     return out, {"compression_db": round(gr, 1), "deesser_max_db": round(deess, 1)}
 
 
-def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=None, bpm=None, vs_beat_db=None):
+def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=None, bpm=None, vs_beat_db=None,
+             autotune=None, width=None):
+    """autotune = None | {"key": "D#m" (sinon detectee), "strength": 0..1, "speed_ms": 10 (hard) .. 120 (naturel)}"""
+    tune_info = None
+    if autotune is not None:
+        from . import tune as tn
+        from .produce import parse_key, MINOR, MAJOR
+        from .reference import NOTES
+        if tn.available():
+            if autotune.get("key"):
+                kpc, minor = parse_key(autotune["key"])
+            else:
+                xv, svr = audio.load(vocal_path)
+                k = audio.analyze_vocal(xv, svr).get("key") or {"tonic": "C", "mode": "majeur"}
+                kpc, minor = NOTES.index(k["tonic"]), k["mode"] == "mineur"
+            pcs = [(kpc + d) % 12 for d in (MINOR if minor else MAJOR)]
+            tuned = pathlib.Path(out_dir) / (pathlib.Path(vocal_path).stem + " - accordee.wav")
+            tuned.parent.mkdir(parents=True, exist_ok=True)
+            tune_info = tn.tune(vocal_path, tuned, pcs, autotune.get("strength", 0.8), autotune.get("speed_ms", 60))
+            tune_info["tonalite"] = NOTES[kpc] + ("m" if minor else "")
+            vocal_path = tuned
+        else:
+            tune_info = {"error": "autotune indisponible (pyworld absent de l'environnement 3.11)"}
     x, sr = audio.load(vocal_path)
     x = to_sr(x, sr)
     meas = audio.analyze(x, SR, pathlib.Path(vocal_path).name)
@@ -149,6 +191,8 @@ def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=N
     except Exception:
         meas["stable_resonances"] = []
     s = settings_for(meas, style, profile, bpm)
+    if width is not None:
+        s["doubles"] = float(width)
     y, info = process(x, s)
     import soundfile as sf
     out_dir = pathlib.Path(out_dir)
@@ -158,6 +202,8 @@ def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=N
     peak = np.abs(y).max()
     sf.write(str(voc_out), (y / max(peak, 1.0) * 0.89).astype(np.float32), SR, subtype="PCM_24")
     info["level_variation_db"] = [level_variation(x), level_variation(y)]
+    if tune_info:
+        info["autotune"] = tune_info
     res = {"vocal_mixed": str(voc_out), "settings": s, "info": info,
            "before": {k: meas.get(k) for k in ("lufs_integrated", "crest_factor_db", "bands_db_rel")}}
     after = audio.analyze(y, SR)
