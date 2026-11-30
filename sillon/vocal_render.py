@@ -35,6 +35,70 @@ def load_ir(name):
     return x / (np.sqrt((x ** 2).sum(0)) + 1e-9)
 
 
+def denoise(x, strength=1.0):
+    """Reduction de bruit (souffle, ventilateur, piece) : profil du bruit appris sur les passages les plus calmes,
+    masque doux par frequence, lisse dans le temps (evite les artefacts 'metalliques'). Plancher -18 dB.
+    Renvoie (signal, bruit avant dB, bruit apres dB, applique?)."""
+    n, hop = 2048, 512
+    m = x.mean(1)
+    f, t, Z = signal.stft(m, SR, nperseg=n, noverlap=n - hop)
+    mag = np.abs(Z)
+    e = (mag ** 2).sum(0)
+    quiet = e <= np.percentile(e, 12)
+    if quiet.sum() < 5:
+        return x, None, None, False
+    noise = np.median(mag[:, quiet], axis=1, keepdims=True)
+    floor_db = 10 * np.log10(np.mean(e[quiet]) + 1e-20)
+    loud_db = 10 * np.log10(np.percentile(e, 90) + 1e-20)
+    if loud_db - floor_db > 55:  # bruit deja inaudible : on ne touche a rien
+        return x, round(floor_db - loud_db, 1), round(floor_db - loud_db, 1), False
+    if loud_db - floor_db < 20:  # pas de vrai silence dans la prise : impossible d'apprendre le bruit sans
+        return x, round(floor_db - loud_db, 1), round(floor_db - loud_db, 1), False  # prendre de la voix
+    k = 1.5 * strength
+    g = mag ** 2 / (mag ** 2 + (k * noise) ** 2 + 1e-20)
+    from scipy.ndimage import median_filter
+    g = np.maximum(median_filter(g, size=(1, 5)), 10 ** (-18 / 20))
+    out = np.zeros_like(x)
+    for c in range(x.shape[1]):
+        _, _, Zc = signal.stft(x[:, c], SR, nperseg=n, noverlap=n - hop)
+        _, y = signal.istft(Zc * g[:, : Zc.shape[1]], SR, nperseg=n, noverlap=n - hop)
+        out[:, c] = y[: len(x)] if len(y) >= len(x) else np.pad(y, (0, len(x) - len(y)))
+    e2 = (np.abs(signal.stft(out.mean(1), SR, nperseg=n, noverlap=n - hop)[2]) ** 2).sum(0)
+    return out, round(floor_db - loud_db, 1), round(10 * np.log10(np.mean(e2[quiet[: len(e2)]]) + 1e-20) - loud_db, 1), True
+
+
+def tame_breaths(x, reduce_db=8.0):
+    """Respirations entre les phrases (faibles, tres 'soufflees') baissees de ~8 dB avec fondus : naturel garde,
+    mais elles ne ressortent plus apres la compression."""
+    m = x.mean(1)
+    fr = int(0.02 * SR)
+    nfr = len(m) // fr
+    if nfr < 10:
+        return x, 0
+    frames = m[: nfr * fr].reshape(nfr, fr)
+    lv = 10 * np.log10((frames ** 2).mean(1) + 1e-12)
+    peak = np.percentile(lv, 95)
+    spec = np.abs(np.fft.rfft(frames * np.hanning(fr), axis=1)) + 1e-12
+    flat = np.exp(np.log(spec).mean(1)) / spec.mean(1)
+    cand = (lv < peak - 15) & (lv > peak - 45) & (flat > 0.25)
+    g = np.ones(nfr)
+    count, i = 0, 0
+    while i < nfr:
+        if cand[i]:
+            j = i
+            while j < nfr and cand[j]:
+                j += 1
+            if 5 <= j - i <= 35:  # 100 a 700 ms : duree d'une respiration
+                g[i:j] = 10 ** (-reduce_db / 20)
+                count += 1
+            i = j
+        else:
+            i += 1
+    gs = np.convolve(np.repeat(g, fr), np.ones(int(0.01 * SR)) / int(0.01 * SR), "same")  # fondus de 10 ms
+    gs = np.concatenate([gs, np.ones(len(m) - len(gs))])
+    return x * gs[:, None], count
+
+
 def compressor(x, threshold_db, ratio, attack_ms, release_ms):
     lv = 20 * np.log10(np.abs(x).max(1) + 1e-9)
     over = np.maximum(0.0, lv - threshold_db)
@@ -128,6 +192,13 @@ def settings_for(meas, style, profile=None, bpm=None):
 
 
 def process(x, s):
+    clean = {}
+    if s.get("denoise", True):
+        x, nb, na, done = denoise(x)
+        clean["bruit_de_fond_db"] = [nb, na] if done else nb
+    if s.get("breaths", True):
+        x, nbr = tame_breaths(x)
+        clean["respirations_adoucies"] = nbr
     y = signal.sosfilt(signal.butter(2, s["hpf_hz"], "high", fs=SR, output="sos"), x, axis=0)
     for kind, f, g, q in s["eq"]:
         y = signal.sosfilt(produce.biquad(kind, f, g, q), y, axis=0)
@@ -153,7 +224,7 @@ def process(x, s):
             dl[k * n:] += echo[: len(y) - k * n] * (d["feedback"] ** (n - 1))
     y = doubles(y, s.get("doubles", 0.0))
     out = y + wet * s["reverb"]["mix"] * 0.6 + dl * d["mix"] * 0.5
-    return out, {"compression_db": round(gr, 1), "deesser_max_db": round(deess, 1)}
+    return out, dict({"compression_db": round(gr, 1), "deesser_max_db": round(deess, 1)}, **clean)
 
 
 def mix_file(vocal_path, out_dir, style="rap moderne", beat_path=None, profile=None, bpm=None, vs_beat_db=None,

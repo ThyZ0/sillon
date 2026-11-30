@@ -126,3 +126,29 @@ def test_autotune_corrects_pitch(tmp_path):
                               autotune={"key": "Am", "strength": 1.0, "speed_ms": 15})
     at = r["info"]["autotune"]
     assert at["ecart_moyen_avant_cents"] > 25 and at["ecart_moyen_apres_cents"] < 8
+
+
+def test_denoise_only_when_it_can_learn_the_noise():
+    from sillon import vocal_render
+    rng = np.random.default_rng(0)
+    sr = 44100
+    v = fake_voice(boxy=False, sibilant=False, secs=10)
+    t = np.arange(len(v)) / sr
+    v = v * (((t % 2.5) < 1.8)[:, None])                    # vraie prise : phrases + silences
+    x = v + rng.normal(0, 0.006, v.shape)
+    y, nb, na, done = vocal_render.denoise(x)
+    assert done and na < nb - 4                              # bruit de fond nettement plus bas
+    assert np.mean((y - v) ** 2) < np.mean((x - v) ** 2)     # la voix est plus propre, pas abimee
+    x2 = fake_voice(boxy=False, sibilant=False, secs=6) + rng.normal(0, 0.01, (6 * sr, 2))
+    assert vocal_render.denoise(x2)[3] is False              # sans silence : on ne touche a rien
+
+
+def test_breaths_are_found_between_phrases():
+    from sillon import vocal_render
+    rng = np.random.default_rng(1)
+    sr = 44100
+    t = np.arange(sr * 6) / sr
+    ph = np.sin(2 * np.pi * 220 * t) * 0.5 * ((t % 2) < 1.3)
+    br = rng.normal(0, 1, len(t)) * 0.02 * (((t % 2) > 1.5) & ((t % 2) < 1.8))
+    _, n = vocal_render.tame_breaths(np.stack([ph + br] * 2, 1))
+    assert n >= 2
