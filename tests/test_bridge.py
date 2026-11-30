@@ -28,7 +28,9 @@ def load_script(fake, bridge):
     mods["general"].saveUndo = lambda *a: None
     mods["ui"].getVersion = lambda m=4: "21.2.3"
     mods["ui"].getProgTitle = lambda: "Mon son - FL Studio 21"
-    mods["mixer"].getTrackVolume = lambda i, mode=0: fake.vol[i] if mode == 0 else 20 * __import__("math").log10(max(fake.vol[i] / 0.8, 1e-9))
+    # comme le vrai FL : -inf dB quand le fader est a zero (repr -> 'inf', piege pour literal_eval)
+    mods["mixer"].getTrackVolume = lambda i, mode=0: fake.vol[i] if mode == 0 else (
+        float("-inf") if fake.vol[i] == 0 else 20 * __import__("math").log10(fake.vol[i] / 0.8))
     mods["mixer"].setTrackVolume = lambda i, v, pick=0: fake.vol.__setitem__(i, v)
     mods["mixer"].getTrackName = lambda i: "Voix" if i == 1 else "Insert %d" % i
     mods["plugins"].getParamValue = lambda p, i, s=-1, g=False: fake.params[(i, s, p)]
@@ -105,3 +107,14 @@ def test_keeper_framing():
 
     msgs = [b"\xf0\x7d\x53\x4c\x02" + bytes(range(40)) + b"\xf7", b"\xf0\xf7"]
     assert list(read_frames(Sock(b"".join(frame(m) for m in msgs)))) == msgs
+
+
+def test_manual_actions_are_separate_undo_groups(env, tmp_path):
+    from sillon.engine import Engine
+    fake, bridge, _ = env
+    e = Engine(bridge, tmp_path)
+    e.mode = "autonome"
+    e.call("set_track", {"track": 1, "volume_db": -6})
+    e.call("set_track", {"track": 1, "volume_db": -3})
+    e.call("undo", {})
+    assert abs(bridge.call("mixer", "getTrackVolume", 1, 1) + 6) < 0.1  # seule la derniere action est annulee

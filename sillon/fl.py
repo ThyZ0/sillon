@@ -31,6 +31,11 @@ def first_number(text):
     return v
 
 
+def cap(names, n=6):
+    """Les projets vocaux ont des centaines de prises par piste : on garde un apercu lisible."""
+    return names if len(names) <= n else names[:n] + ["... (+%d autres)" % (len(names) - n)]
+
+
 class FL:
     def __init__(self, bridge, journal):
         self.b = bridge
@@ -46,6 +51,8 @@ class FL:
             ("mixer", "getCurrentTempo", [False]), ("transport", "isPlaying", []), ("ui", "getProgTitle", []),
         ])
         n_tracks = (n_tracks or 127) - 1  # la derniere piste est "Current"
+        if tempo and tempo > 1000:  # API 30 (FL 21.2) : getCurrentTempo renvoie des milliemes de BPM
+            tempo = tempo / 1000
         names = b.values([("mixer", "getTrackName", [i]) for i in range(n_tracks)], "")
         slot_ok = b.values([("mixer", "isTrackPluginValid", [i, s]) for i in range(n_tracks) for s in range(SLOTS)], False)
         ch_calls = []
@@ -78,7 +85,7 @@ class FL:
                 "muted": bool(mute), "solo": bool(solo), "stereo_sep": sep, "fx_enabled": fx_on,
                 "slots": {s: next(plug_names) for s in range(SLOTS) if slot_ok[i * SLOTS + s]},
                 "sends_to": [d for d in used if d != i and next(r)],
-                "fed_by_channels": [c["name"] for c in channels if c["mixer_track"] == i],
+                "fed_by_channels": cap([c["name"] for c in channels if c["mixer_track"] == i]),
             })
         pats = b.values([("patterns", f, [p]) for p in range(1, (n_pat or 0) + 1)
                          for f in ("getPatternName", "getPatternLength")])
@@ -132,8 +139,12 @@ class FL:
         if plug is None or pname is None:
             raise FLError("plugin ou parametre introuvable")
         if target is not None:
-            value = self._seek(lambda v: [("plugins", "setParamValue", [v, param, idx, sl]),
-                                          ("plugins", "getParamValueString", [param, idx, sl])], float(target))
+            try:
+                value = self._seek(lambda v: [("plugins", "setParamValue", [v, param, idx, sl]),
+                                              ("plugins", "getParamValueString", [param, idx, sl])], float(target))
+            except Exception:
+                b.batch([("plugins", "setParamValue", [old, param, idx, sl])])  # remettre la valeur d'origine
+                raise
         value = max(0.0, min(1.0, float(value)))
         b.batch([("plugins", "setParamValue", [value, param, idx, sl])])
         new, new_s = b.values([("plugins", "getParamValue", [param, idx, sl]),
@@ -171,8 +182,12 @@ class FL:
             ("mixer", "getTrackName", [track]), ("mixer", "getTrackStereoSep", [track])])))
         done, undo = [], []
         if volume_db is not None:
-            v = self._seek(lambda v: [("mixer", "setTrackVolume", [track, v]), ("mixer", "getTrackVolume", [track, 1])],
-                           float(volume_db)) if volume_db > -100 else 0.0
+            try:
+                v = self._seek(lambda v: [("mixer", "setTrackVolume", [track, v]), ("mixer", "getTrackVolume", [track, 1])],
+                               float(volume_db)) if volume_db > -100 else 0.0
+            except Exception:
+                b.call("mixer", "setTrackVolume", track, old["vol"])  # la recherche a bouge le fader : on remet
+                raise
             b.call("mixer", "setTrackVolume", track, v)
             undo.append(("mixer", "setTrackVolume", [track, old["vol"]]))
             done.append("volume %.1f dB -> %.1f dB" % (old["vol_db"], b.call("mixer", "getTrackVolume", track, 1)))

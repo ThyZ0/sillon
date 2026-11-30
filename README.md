@@ -40,9 +40,19 @@ Toute l'intelligence est côté application (testable sans FL : `python -m pytes
 
 ## Ce qui marche / ce qui ne marche pas (limites réelles de FL)
 
-> État au 2026-11-30 : la chaîne interface → Claude → MCP → moteur est testée en réel. Le dialogue avec FL est
-> testé **contre un simulateur** (le vrai script FL face à de faux modules) ; le premier test sur FL 21.2.3 réel
-> reste à faire. « OK » ci-dessous = disponible dans l'API officielle et validé sur simulateur.
+> État au 2026-11-30, **testé sur FL Studio 21.2.3 Producer Edition réel (API 30)** :
+> - **Lecture complète d'un vrai projet en 0,16 s** : 12 pistes mixer, 308 channels, chaînes de plugins.
+> - **Cycle d'écriture vérifié** sur une piste vide : réglage à -3 dB, relecture à -3,00 dB, annulation, retour
+>   exact à 0 dB.
+> - **Le port MIDI survit aux relances de Sillon.**
+> - **Particularités de l'API 30, toutes gérées par Sillon :**
+>   - `getCurrentTempo(False)` renvoie des millièmes de BPM ;
+>   - un fader à zéro renvoie `-inf` dB ;
+>   - `getRouteToLevel` et `getEqGain` n'existent pas (niveau des sends et EQ intégré du mixer indisponibles) ;
+>   - les caractères spéciaux des noms (`°`) sont altérés par FL.
+>
+> `fl_api_check` refait ce diagnostic pour n'importe quelle version de FL. Les réglages de plugins (`set_param`),
+> l'écoute et le Mix Doctor n'ont pas encore été testés sur le vrai FL.
 
 | Capacité | État |
 |---|---|

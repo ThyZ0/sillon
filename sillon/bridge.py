@@ -70,7 +70,11 @@ class Bridge:
             text = "".join(slot[1][i] for i in range(slot[2]))
         finally:
             self.waiting.pop(msg_id, None)
-        reply = ast.literal_eval(text)
+        try:
+            reply = ast.literal_eval(text)
+        except ValueError:
+            # FL renvoie -inf dB (volume nul) ou nan : repr() donne inf/nan, que literal_eval refuse
+            reply = eval(text, {"__builtins__": {}}, {"inf": float("inf"), "nan": float("nan")})
         if "error" in reply:
             raise FLError(reply["error"])
         self.last_ok = time.time()

@@ -84,6 +84,9 @@ class Engine:
                     return {"refused": True, "message": "L'utilisateur a refuse cette action." + (" Commentaire : " + note if note else "")}
         self.activity = {"tool": name, "label": tool["label"], "args": args, "since": time.time()}
         self.emit("activity", self.activity)
+        own_group = tool["kind"] == "write" and self.journal.current is None and name != "undo"
+        if own_group:  # hors conversation : chaque action est son propre groupe annulable
+            self.journal.begin("%s (%s)" % (tool["label"], args.get("why") or "manuel"))
         try:
             result = tool["fn"](**args)
             return result
@@ -95,6 +98,8 @@ class Engine:
             traceback.print_exc()
             return {"error": "%s: %s" % (type(e).__name__, e)}
         finally:
+            if own_group:
+                self.journal.end()
             self.activity = None
             self.emit("activity", None)
             self.emit("state", self.state())
@@ -156,6 +161,32 @@ class Engine:
             return {"connected": bool(info), "fl": info, "project": self.project_name(), "mode": self.mode,
                     "help": None if info else "FL Studio n'est pas joignable. Verifier : FL ouvert, Options > MIDI : "
                     "entree 'Sillon' activee avec le script 'Sillon Bridge', sortie 'Sillon' sur le meme numero de port."}
+
+        @tool("fl_api_check", "read", "Compatibilite API",
+              "Verifie quelles fonctions de l'API FL marchent dans la version installee (lecture seule). "
+              "`calls` optionnel : [[module, fonction, [args]]] limite aux fonctions get*/is*/*Count/*Number.",
+              {"calls": {"type": "array"}})
+        def fl_api_check(calls=None):
+            import re as _re
+            std = [("general", "getVersion", []), ("ui", "getVersion", [4]), ("mixer", "getCurrentTempo", [True]),
+                   ("mixer", "getCurrentTempo", [False]), ("patterns", "patternCount", []), ("patterns", "patternMax", []),
+                   ("mixer", "trackCount", []), ("mixer", "getTrackVolume", [1, 1]), ("mixer", "getTrackPeaks", [0, 2]),
+                   ("mixer", "getRouteToLevel", [1, 0]), ("mixer", "getEqGain", [1, 0]), ("mixer", "getTrackPluginId", [1, 0]),
+                   ("plugins", "getParamCount", [0, 0]), ("plugins", "getParamValueString", [0, 0, 0]),
+                   ("plugins", "getPresetCount", [0, 0]), ("channels", "channelCount", []), ("channels", "getChannelPitch", [0]),
+                   ("channels", "getGridBit", [0, 0]), ("transport", "getSongLength", [3]), ("transport", "getSongPos", [-1]),
+                   ("arrangement", "getMarkerName", [0]), ("playlist", "trackCount", []), ("ui", "getFocusedFormCaption", []),
+                   ("general", "getUndoHistoryCount", [])]
+            todo = std
+            if calls:
+                todo = []
+                for c in calls:
+                    if not _re.match(r"^(get|is)|.*(Count|Number|Max)$", c[1]):
+                        raise ValueError("lecture seule : %s refuse" % c[1])
+                    todo.append((c[0], c[1], list(c[2]) if len(c) > 2 else []))
+            res = self.bridge.batch(todo)
+            return [{"call": "%s.%s(%s)" % (m, f, ", ".join(map(str, a))), "status": s, "value": v}
+                    for (m, f, a), (s, v) in zip(todo, res)]
 
         @tool("project_overview", "read", "Analyse du projet",
               "Lit tout le projet : pistes mixer utilisees (volume dB, pan, plugins par slot, sends), channels (et leur "
