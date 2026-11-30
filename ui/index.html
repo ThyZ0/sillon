@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sillon</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>SILLON</div>
+  <button class="conn" id="conn" title="Etat de la connexion a FL Studio"><span class="led"></span><span id="connText">FL Studio…</span></button>
+  <div class="modes" role="radiogroup" aria-label="Mode">
+    <button data-mode="analyse" title="Lecture seule : l'IA analyse et propose">Analyse</button>
+    <button data-mode="execution" title="Chaque modification te sera soumise">Exécution</button>
+    <button data-mode="autonome" title="L'IA agit directement (tout reste annulable)">Autonome</button>
+  </div>
+</header>
+
+<div class="activity" id="activity" hidden><span class="eq"><i></i><i></i><i></i><i></i></span><span id="activityText"></span></div>
+
+<nav class="tabs" role="tablist">
+  <button data-tab="chat" class="on">Assistant</button>
+  <button data-tab="project">Projet</button>
+  <button data-tab="history">Historique <b id="histCount"></b></button>
+  <button data-tab="analysis">Analyse</button>
+  <button data-tab="sessions">Sessions</button>
+</nav>
+
+<main>
+  <section id="tab-chat" class="tab on">
+    <div id="plan" class="plan" hidden></div>
+    <div id="messages" class="messages"></div>
+    <div id="cards" class="cards"></div>
+    <div id="suggest" class="suggest"></div>
+    <form id="composer" class="composer">
+      <textarea id="input" rows="1" placeholder="Décris ce que tu veux entendre…"></textarea>
+      <button type="submit" id="send" title="Envoyer (Entrée)">➤</button>
+      <button type="button" id="stop" title="Arrêter" hidden>■</button>
+    </form>
+  </section>
+
+  <section id="tab-project" class="tab">
+    <div class="bar"><span id="projTitle" class="muted">Aucun projet lu</span><button id="refresh" class="ghost">Lire le projet</button></div>
+    <div id="project" class="project"></div>
+  </section>
+
+  <section id="tab-history" class="tab">
+    <div class="bar"><span class="muted">Chaque demande = un groupe annulable</span><button id="undoLast" class="ghost">Annuler le dernier</button></div>
+    <div id="history"></div>
+  </section>
+
+  <section id="tab-analysis" class="tab">
+    <div class="bar"><span class="muted" id="anaSource">Aucune écoute pour l'instant</span><button id="listenBtn" class="ghost">Écouter 8 s</button></div>
+    <div id="analysis"></div>
+  </section>
+
+  <section id="tab-sessions" class="tab">
+    <div class="bar"><span class="muted">Conversations</span><button id="newConv" class="ghost">Nouvelle session</button></div>
+    <div id="sessions"></div>
+  </section>
+</main>
+
+<dialog id="setup">
+  <h2>Connecter FL Studio</h2>
+  <ol>
+    <li>Garde Sillon ouvert (il crée le port MIDI <b>Sillon</b>), puis ouvre FL Studio.</li>
+    <li>FL : <b>Options › MIDI settings</b>.</li>
+    <li>Dans <b>Input</b>, sélectionne <b>Sillon</b>, active-le, choisis le script <b>Sillon Bridge</b>, mets un numéro de port (ex. <b>200</b>).</li>
+    <li>Dans <b>Output</b>, sélectionne <b>Sillon</b> et mets le <b>même numéro de port</b>.</li>
+  </ol>
+  <p class="muted" id="setupDetail"></p>
+  <form method="dialog"><button class="ghost">Fermer</button></form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

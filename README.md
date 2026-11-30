@@ -1,0 +1,59 @@
+# Sillon — copilote de production connecté à FL Studio
+
+Tu parles normalement (« rends ma voix plus aérienne », « trouve ce qui masque le refrain »), Sillon lit ton projet FL,
+écoute, cherche sur le web si besoin, planifie, **modifie réellement** le projet, vérifie, et tout reste annulable.
+
+## Démarrer
+
+1. Double-clic sur `Sillon.bat` (crée le port MIDI virtuel **Sillon** et ouvre la fenêtre).
+2. Ouvre FL Studio **après** Sillon.
+3. Une seule fois — FL › Options › MIDI settings :
+   - **Input** : sélectionne `Sillon`, coche *Enable*, Controller type = **Sillon Bridge**, Port = **200**.
+   - **Output** : sélectionne `Sillon`, Port = **200** (le même).
+4. Le voyant en haut passe au vert avec le nom du projet.
+
+Prérequis (déjà installés sur ce PC) : Python 3.12 + `mido python-rtmidi numpy scipy soundfile soundcard pywebview`,
+loopMIDI (pilote teVirtualMIDI), Claude Code connecté à ton compte (`claude` dans le terminal).
+Aucune clé API : la conversation passe par ton abonnement Claude.
+
+Modes : **Analyse** (lecture seule), **Exécution** (chaque modif est soumise à validation — « Tout appliquer pour cette
+demande » pour accélérer), **Autonome** (agit directement). Historique : chaque demande = un groupe annulable.
+
+Depuis Claude Code directement (Sillon doit tourner) :
+`claude mcp add sillon -e PYTHONPATH=<chemin du dossier sillon> -- python -m sillon.mcp_proxy`
+
+## Architecture
+
+```
+ Interface (ui/, fenêtre pywebview)  ──SSE/HTTP──┐
+                                                  ▼
+ claude -p (abonnement) ──MCP stdio──► mcp_proxy ──HTTP──► server.py ─► engine.py (modes, validations, outils)
+                                                                        ├─ fl.py      lecture projet / modifs journalisées
+                                                                        ├─ audio.py   écoute loopback + analyse
+                                                                        ├─ pianoroll  notes (.pyscript + .mid)
+                                                                        ├─ knowledge  mémoire + inventaire plugins
+                                                                        └─ bridge.py ─SysEx─► port "Sillon" ─► FL : device_Sillon.py
+```
+
+Le script FL est volontairement minimal : il exécute des **lots d'appels de l'API officielle** et renvoie les résultats.
+Toute l'intelligence est côté application (testable sans FL : `python -m pytest tests`).
+
+## Ce qui marche / ce qui ne marche pas (limites réelles de FL)
+
+| Capacité | État |
+|---|---|
+| Lire mixer, plugins par slot, paramètres (valeur + affichage), routing, channels, patterns, tempo | OK via API |
+| Régler un paramètre en unités réelles (« -6 dB », « 1200 Hz ») | OK (recherche dichotomique sur l'affichage), vérifié par relecture |
+| Volume/pan/mute/solo/nom/stéréo des pistes, routing, channels | OK, annulable |
+| Écouter le projet ou une piste isolée (solo temporaire) : LUFS, true peak, spectre, résonances, sibilances, phase | OK si FL sort sur la carte son par défaut |
+| VU-mètres de toutes les pistes pendant la lecture | OK |
+| Analyse de fichiers audio + comparaison à une référence | OK |
+| Écrire des notes | Semi-auto : Sillon génère le script « Sillon - Appliquer » ; tu le lances depuis le menu Scripts du piano roll (puis Ctrl+Alt+Y) — FL n'a pas d'API pour lancer un script de piano roll |
+| **Charger un plugin dans un slot** | **Impossible via l'API FL.** Sillon te demande de le charger et **détecte tout seul** quand c'est fait, puis le règle |
+| Lire les notes existantes / les clips de playlist / rendre l'audio | Impossible via l'API : export manuel puis `analyze_audio_file` |
+| EQ intégré des pistes mixer, niveau des sends | Selon version de l'API (FL 2024+), erreurs propres sinon |
+
+## Données
+
+`%APPDATA%\Sillon` : `sessions/` (conversations), `journal.json` (historique annulable), `memory.json`
+(préférences, contexte par projet, chaînes, recherches), `snapshots/`, `captures/` (dernières écoutes), `midi/`.

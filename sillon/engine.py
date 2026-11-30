@@ -1,0 +1,435 @@
+"""Etat central de Sillon + catalogue des outils exposes a l'IA (via MCP) avec controle des modes."""
+import json
+import os
+import pathlib
+import threading
+import time
+import traceback
+
+from . import audio, pianoroll
+from .bridge import Bridge, FLError
+from .fl import FL, SLOTS, where
+from .journal import Journal
+from .knowledge import Memory, plugin_inventory, project_key
+
+DATA = pathlib.Path(os.environ.get("APPDATA", ".")) / "Sillon"
+FL_USER = pathlib.Path(os.environ.get("USERPROFILE", "")) / "Documents" / "Image-Line" / "FL Studio"
+MODES = ("analyse", "execution", "autonome")
+
+
+class Engine:
+    def __init__(self, bridge: Bridge, data_dir=DATA):
+        self.data = pathlib.Path(data_dir)
+        for sub in ("sessions", "snapshots", "midi", "captures"):
+            (self.data / sub).mkdir(parents=True, exist_ok=True)
+        self.listeners = []
+        self.bridge = bridge
+        self.journal = Journal(self.data / "journal.json", on_change=lambda: self.emit("journal", self.journal.groups[-50:]))
+        self.fl = FL(bridge, self.journal)
+        self.memory = Memory(self.data / "memory.json")
+        self.mode = "execution"
+        self.plan = []
+        self.activity = None
+        self.pending = {}       # validations en attente
+        self.asks = {}          # actions demandees a l'utilisateur
+        self.approve_all = False
+        self.project = None     # resume du dernier overview
+        self.lock = threading.Lock()
+        self._param_cache = {}
+        self.tools = self._catalog()
+
+    # ------------------------------------------------------------ evenements
+    def emit(self, kind, data):
+        for fn in list(self.listeners):
+            try:
+                fn(kind, data)
+            except Exception:
+                pass
+
+    def state(self):
+        info = self.bridge.info
+        return {"mode": self.mode, "connected": bool(info) and time.time() - self.bridge.last_ok < 8, "fl": info,
+                "project": self.project, "plan": self.plan, "activity": self.activity,
+                "pending": [self._public(p) for p in self.pending.values()],
+                "asks": [self._public(a) for a in self.asks.values()], "journal": self.journal.groups[-50:]}
+
+    @staticmethod
+    def _public(d):
+        return {k: v for k, v in d.items() if k not in ("event",)}
+
+    def set_mode(self, mode):
+        if mode not in MODES:
+            raise ValueError(mode)
+        self.mode = mode
+        self.emit("mode", mode)
+
+    def project_name(self):
+        return project_key((self.bridge.info or {}).get("title"))
+
+    # ------------------------------------------------------------ appel d'outil
+    def call(self, name, args):
+        tool = self.tools.get(name)
+        if not tool:
+            return {"error": "outil inconnu : %s" % name}
+        args = args or {}
+        if tool["kind"] == "write":
+            if self.mode == "analyse":
+                return {"error": "MODE ANALYSE : aucune modification autorisee. Presente plutot ton plan a "
+                                 "l'utilisateur et propose-lui de passer en mode Execution."}
+            if self.mode == "execution" and not self.approve_all:
+                ok, note = self._ask_approval(name, args)
+                if not ok:
+                    return {"refused": True, "message": "L'utilisateur a refuse cette action." + (" Commentaire : " + note if note else "")}
+        self.activity = {"tool": name, "label": tool["label"], "args": args, "since": time.time()}
+        self.emit("activity", self.activity)
+        try:
+            result = tool["fn"](**args)
+            return result
+        except FLError as e:
+            return {"error": str(e)}
+        except (TypeError, ValueError, KeyError) as e:
+            return {"error": "%s: %s" % (type(e).__name__, e)}
+        except Exception as e:
+            traceback.print_exc()
+            return {"error": "%s: %s" % (type(e).__name__, e)}
+        finally:
+            self.activity = None
+            self.emit("activity", None)
+            self.emit("state", self.state())
+
+    def _ask_approval(self, name, args):
+        pid = "%d" % (time.time() * 1000)
+        item = {"id": pid, "tool": name, "label": self.tools[name]["label"], "args": args,
+                "why": args.get("why", ""), "event": threading.Event(), "decision": None, "note": ""}
+        self.pending[pid] = item
+        self.emit("state", self.state())
+        item["event"].wait(timeout=900)
+        self.pending.pop(pid, None)
+        self.emit("state", self.state())
+        return item["decision"] == "yes", item.get("note", "")
+
+    def decide(self, pid, decision, note="", all_for_turn=False):
+        item = self.pending.get(pid)
+        if not item:
+            return False
+        item["decision"], item["note"] = decision, note
+        if all_for_turn and decision == "yes":
+            self.approve_all = True
+        item["event"].set()
+        return True
+
+    def begin_turn(self, label):
+        self.approve_all = False
+        self.journal.begin(label)
+
+    def end_turn(self):
+        self.approve_all = False
+        self.journal.end()
+        for item in list(self.pending.values()):
+            item["decision"] = "no"
+            item["event"].set()
+
+    # ------------------------------------------------------------ outils
+    def _catalog(self):
+        T = {}
+
+        def tool(name, kind, label, desc, props=None, required=()):
+            def deco(fn):
+                T[name] = {"fn": fn, "kind": kind, "label": label, "description": desc,
+                           "schema": {"type": "object", "properties": props or {}, "required": list(required)}}
+                return fn
+            return deco
+
+        I = {"type": "integer"}
+        N = {"type": "number"}
+        S = {"type": "string"}
+        B = {"type": "boolean"}
+        LOC = {"track": dict(I, description="piste mixer (0 = Master)"), "slot": dict(I, description="slot d'effet 0-9"),
+               "channel": dict(I, description="channel rack (au lieu de track+slot) pour un instrument")}
+        WHY = {"why": dict(S, description="raison musicale courte, affichee a l'utilisateur")}
+
+        @tool("fl_status", "read", "Connexion FL", "Etat de la connexion a FL Studio, version, titre du projet, mode courant.")
+        def fl_status():
+            info = self.bridge.ping()
+            return {"connected": bool(info), "fl": info, "project": self.project_name(), "mode": self.mode,
+                    "help": None if info else "FL Studio n'est pas joignable. Verifier : FL ouvert, Options > MIDI : "
+                    "entree 'Sillon' activee avec le script 'Sillon Bridge', sortie 'Sillon' sur le meme numero de port."}
+
+        @tool("project_overview", "read", "Analyse du projet",
+              "Lit tout le projet : pistes mixer utilisees (volume dB, pan, plugins par slot, sends), channels (et leur "
+              "piste mixer), patterns, tempo. A appeler avant toute decision.")
+        def project_overview():
+            ov = self.fl.overview()
+            self.project = {"title": project_key(ov["title"]), "tempo": ov["tempo"],
+                            "tracks": [{"index": t["index"], "name": t["name"], "slots": t["slots"]} for t in ov["mixer_tracks"]],
+                            "channels": len(ov["channels"]), "patterns": len(ov["patterns"])}
+            self.emit("project", self.project)
+            return ov
+
+        @tool("plugin_params", "read", "Lecture des parametres",
+              "Liste les parametres d'un plugin (index, nom, valeur 0..1, valeur affichee). `query` filtre par nom.",
+              dict(LOC, query=S, limit=I))
+        def plugin_params(track=None, slot=None, channel=None, query=None, limit=200):
+            return self.fl.plugin_params(track, slot, channel, query, limit)
+
+        @tool("list_plugins", "read", "Inventaire des plugins",
+              "Plugins disponibles sur ce PC : effets/generateurs d'origine FL, VST/VST3/CLAP tiers.")
+        def list_plugins():
+            return plugin_inventory()
+
+        @tool("listen", "control", "Ecoute",
+              "Joue le projet et ECOUTE la sortie audio du PC : sonie LUFS, crete, true peak, dynamique, bandes de "
+              "frequence, resonances, sibilances, bruit, stereo/phase. Avec `track`, la piste est mise en solo le "
+              "temps de l'ecoute (etat restaure ensuite). `position` = position de depart 0..1 dans le morceau.",
+              {"seconds": N, "track": I, "position": N}, )
+        def listen(seconds=8, track=None, position=None):
+            seconds = max(1.0, min(float(seconds), 60.0))
+            b = self.bridge
+            was_playing, old_pos = b.call("transport", "isPlaying"), b.call("transport", "getSongPos")
+            was_solo = b.call("mixer", "isTrackSolo", track) if track is not None else None
+            box = {}
+            try:
+                if track is not None and not was_solo:
+                    b.call("mixer", "soloTrack", track, 1)
+                if position is not None:
+                    b.call("transport", "setSongPos", float(position))
+                th = threading.Thread(target=lambda: box.update(zip(("x", "sr", "dev"), audio.capture(seconds))))
+                th.start()
+                if not was_playing:
+                    b.call("transport", "start")
+                meters = self.fl.meters([0] + ([track] if track else []), seconds * 0.9)
+                th.join()
+            finally:
+                if not was_playing:
+                    b.call("transport", "stop")
+                    b.call("transport", "setSongPos", float(old_pos))
+                if track is not None and not was_solo:
+                    b.call("mixer", "soloTrack", track, 0)
+            label = "piste %s" % track if track is not None else "master"
+            res = audio.analyze(box["x"], box["sr"], "%s via %s" % (label, box["dev"]))
+            res["fl_meters"] = meters
+            np_path = self.data / "captures" / ("last_%s.wav" % (track if track is not None else "master"))
+            try:
+                import soundfile as sf
+                sf.write(str(np_path), box["x"], box["sr"])
+                res["capture_file"] = str(np_path)
+            except Exception:
+                pass
+            self.emit("analysis", res)
+            return res
+
+        @tool("analyze_audio_file", "read", "Analyse d'un fichier audio",
+              "Analyse un fichier audio (wav/flac/aiff/ogg/mp3) : voix exportee, stem, morceau de reference. "
+              "`compare_to` = second fichier (ex: reference) pour obtenir les ecarts par bande.",
+              {"path": S, "compare_to": S}, ["path"])
+        def analyze_audio_file(path, compare_to=None):
+            x, sr = audio.load(path)
+            res = audio.analyze(x, sr, pathlib.Path(path).name)
+            if compare_to:
+                y, sr2 = audio.load(compare_to)
+                ref = audio.analyze(y, sr2, pathlib.Path(compare_to).name)
+                res = {"file": res, "reference": ref, "difference": audio.compare(res, ref)}
+            self.emit("analysis", res)
+            return res
+
+        @tool("meters", "read", "Mesure des niveaux",
+              "Echantillonne les VU-metres FL de plusieurs pistes mixer pendant la lecture (crete, moyenne, clipping). "
+              "Lance la lecture si besoin.", {"tracks": {"type": "array", "items": I}, "seconds": N}, ["tracks"])
+        def meters(tracks, seconds=5):
+            b = self.bridge
+            started = not b.call("transport", "isPlaying")
+            if started:
+                b.call("transport", "start")
+            try:
+                return self.fl.meters([int(t) for t in tracks], min(float(seconds), 30))
+            finally:
+                if started:
+                    b.call("transport", "stop")
+
+        @tool("set_param", "write", "Reglage de parametre",
+              "Regle UN parametre de plugin. `param` = index ou partie du nom. `value` 0..1, OU `target` = valeur "
+              "affichee visee (ex: -6 pour -6 dB, 1200 pour 1200 Hz, 30 pour 30 %). Verifie par relecture, annulable.",
+              dict(LOC, param={"type": ["integer", "string"]}, value=N, target=N, **WHY), ["param"])
+        def set_param(param, track=None, slot=None, channel=None, value=None, target=None, why=""):
+            p = self._resolve_param(param, track, slot, channel)
+            return self.fl.set_param(value=value, target=target, param=p, track=track, slot=slot, channel=channel, why=why)
+
+        @tool("set_params", "write", "Chaine de reglages",
+              "Applique une serie de reglages en une seule validation (construire/ajuster une chaine). "
+              "items = [{track, slot | channel, param, value | target, why}].",
+              {"items": {"type": "array", "items": {"type": "object"}}, **WHY}, ["items"])
+        def set_params(items, why=""):
+            out = []
+            for it in items:
+                it = dict(it)
+                it.setdefault("why", why)
+                p = self._resolve_param(it.pop("param"), it.get("track"), it.get("slot"), it.get("channel"))
+                try:
+                    out.append(self.fl.set_param(param=p, **{k: it.get(k) for k in ("value", "target", "track", "slot", "channel", "why")}))
+                except FLError as e:
+                    out.append({"error": str(e), "item": it})
+            return out
+
+        @tool("set_track", "write", "Reglage de piste mixer",
+              "Piste mixer : volume_db, pan (-1..1), mute, solo, name, stereo_sep (-1..1). Annulable.",
+              {"track": I, "volume_db": N, "pan": N, "mute": B, "solo": B, "name": S, "stereo_sep": N, **WHY}, ["track"])
+        def set_track(track, **kw):
+            return self.fl.set_track(track, **kw)
+
+        @tool("set_channel", "write", "Reglage de channel",
+              "Channel rack : volume (0..1, 0.78 par defaut), pan (-1..1), mixer_track (routage vers une piste mixer), "
+              "mute, name. Annulable.", {"channel": I, "volume": N, "pan": N, "mixer_track": I, "mute": B, "name": S, **WHY},
+              ["channel"])
+        def set_channel(channel, **kw):
+            return self.fl.set_channel(channel, **kw)
+
+        @tool("route", "write", "Routing",
+              "Active/desactive un envoi entre pistes mixer (ex: voix -> bus reverb). `level` 0..1 si supporte.",
+              {"src": I, "dst": I, "enabled": B, "level": N, **WHY}, ["src", "dst"])
+        def route(src, dst, enabled=True, level=None, why=""):
+            return self.fl.route(src, dst, enabled, level, why)
+
+        @tool("transport", "control", "Transport", "Lecture/arret et position (0..1 du morceau).",
+              {"action": {"type": "string", "enum": ["play", "stop", "status"]}, "position": N}, ["action"])
+        def transport(action, position=None):
+            return self.fl.transport(action, position)
+
+        @tool("write_notes", "write", "Ecriture de notes",
+              "Ecrit des notes MIDI pour le piano roll. notes = [{pitch 0-127, start (temps/beats), length (temps), "
+              "velocity 1-127}]. Genere le script 'Sillon - Appliquer' (a lancer depuis le menu Scripts du piano roll "
+              "du channel choisi, puis Ctrl+Alt+Y les fois suivantes) et un fichier .mid a glisser.",
+              {"notes": {"type": "array", "items": {"type": "object"}}, "label": S, "replace": B, **WHY},
+              ["notes", "label"])
+        def write_notes(notes, label, replace=False, why=""):
+            tempo = (self.project or {}).get("tempo")
+            res = pianoroll.write(notes, label, FL_USER / "Settings" / "Piano roll scripts", self.data / "midi",
+                                  replace, tempo)
+            res["next_step"] = ("Dis a l'utilisateur : ouvrir le piano roll du channel cible > menu Scripts > "
+                                "'Sillon - Appliquer' (ou Ctrl+Alt+Y si deja lance une fois). Sinon glisser le .mid.")
+            self.emit("notes", {"label": label, "notes": notes})
+            return res
+
+        @tool("request_user_action", "control", "Action demandee",
+              "Demande a l'utilisateur une action que l'API de FL ne permet pas (ex: charger un plugin dans un slot, "
+              "exporter un stem). Avec wait_track/wait_slot/wait_plugin, Sillon verifie tout seul que le plugin "
+              "est bien charge. Bloque jusqu'a confirmation (max 10 min).",
+              {"message": S, "wait_track": I, "wait_slot": I, "wait_plugin": S}, ["message"])
+        def request_user_action(message, wait_track=None, wait_slot=None, wait_plugin=None):
+            aid = "%d" % (time.time() * 1000)
+            item = {"id": aid, "message": message, "event": threading.Event(), "decision": None,
+                    "wait": None if wait_track is None else {"track": wait_track, "slot": wait_slot, "plugin": wait_plugin}}
+            self.asks[aid] = item
+            self.emit("state", self.state())
+            end = time.time() + 600
+            found = None
+            try:
+                while time.time() < end and not item["event"].wait(1.0):
+                    if item["wait"]:
+                        try:
+                            name = self.bridge.call("plugins", "getPluginName", wait_track, wait_slot if wait_slot is not None else -1)
+                        except FLError:
+                            name = None
+                        if name and (not wait_plugin or wait_plugin.lower() in name.lower()):
+                            found = name
+                            break
+            finally:
+                self.asks.pop(aid, None)
+                self.emit("state", self.state())
+            if found:
+                return {"done": True, "verified": True, "plugin": found}
+            if item["decision"] == "done":
+                return {"done": True, "verified": False}
+            return {"done": False, "message": "annule ou delai depasse"}
+
+        @tool("set_plan", "control", "Plan",
+              "Affiche/met a jour le plan d'action dans l'interface. steps = [{text, status: todo|doing|done|skipped}].",
+              {"steps": {"type": "array", "items": {"type": "object"}}, "goal": S}, ["steps"])
+        def set_plan(steps, goal=""):
+            self.plan = {"goal": goal, "steps": steps}
+            self.emit("plan", self.plan)
+            return {"ok": True}
+
+        @tool("snapshot_track", "read", "Snapshot",
+              "Sauvegarde tous les parametres des plugins d'une piste mixer (avant une grosse modification).",
+              {"track": I, "name": S}, ["track"])
+        def snapshot_track(track, name=None):
+            snap = {"track": track, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "slots": {}}
+            for s in range(SLOTS):
+                if self.bridge.call("mixer", "isTrackPluginValid", track, s):
+                    pp = self.fl.plugin_params(track, s, limit=5000)
+                    snap["slots"][s] = {"plugin": pp["plugin"], "values": {p["index"]: p["value"] for p in pp["params"]}}
+            name = name or "piste%d_%s" % (track, time.strftime("%H%M%S"))
+            (self.data / "snapshots" / (pianoroll.safe(name) + ".json")).write_text(json.dumps(snap), "utf-8")
+            return {"snapshot": name, "slots": {s: v["plugin"] for s, v in snap["slots"].items()}}
+
+        @tool("restore_snapshot", "write", "Restauration de snapshot",
+              "Restaure un snapshot de piste (seulement les slots dont le plugin n'a pas change).",
+              {"name": S, **WHY}, ["name"])
+        def restore_snapshot(name, why=""):
+            snap = json.loads((self.data / "snapshots" / (pianoroll.safe(name) + ".json")).read_text("utf-8"))
+            t, done = snap["track"], []
+            for s, v in snap["slots"].items():
+                s = int(s)
+                cur = self.bridge.values([("plugins", "getPluginName", [t, s])])[0]
+                if cur != v["plugin"]:
+                    done.append({"slot": s, "skipped": "plugin different (%s)" % cur})
+                    continue
+                values = {int(k): val for k, val in v["values"].items()}
+                params = list(values)
+                olds = self.bridge.values([("plugins", "getParamValue", [p, t, s]) for p in params])
+                self.bridge.batch([("plugins", "setParamValue", [values[p], p, t, s]) for p in params])
+                self.journal.record("Snapshot '%s' restaure sur %s (slot %d)" % (name, v["plugin"], s),
+                                    undo=[("plugins", "setParamValue", [o, p, t, s]) for o, p in zip(olds, params) if o is not None],
+                                    why=why, target={"track": t, "slot": s})
+                done.append({"slot": s, "restored": len(params)})
+            return done
+
+        @tool("undo", "control", "Annulation",
+              "Annule le dernier groupe de modifications (ou celui d'id `group_id`) en restaurant les valeurs d'avant.",
+              {"group_id": I})
+        def undo(group_id=None):
+            return self.undo(group_id)
+
+        @tool("history", "read", "Historique", "Historique des modifications de Sillon (groupes annulables).")
+        def history():
+            return [{"id": g["id"], "label": g["label"], "time": g["time"],
+                     "entries": [e["desc"] + (" [annule]" if e.get("undone") else "") for e in g["entries"]]}
+                    for g in self.journal.groups[-20:]]
+
+        @tool("memory_get", "read", "Memoire",
+              "Lit la memoire musicale : preferences globales, contexte du projet ouvert, chaines et recherches sauvegardees.")
+        def memory_get():
+            return self.memory.get(self.project_name())
+
+        @tool("memory_set", "control", "Memorisation",
+              "Enregistre une connaissance. scope: global (preference valable partout, SEULEMENT si l'utilisateur le "
+              "dit), project (ce morceau), chains (chaine d'effets reutilisable), research (synthese de recherche). "
+              "value vide = supprimer.", {"scope": S, "key": S, "value": {}}, ["scope", "key"])
+        def memory_set(scope, key, value=None):
+            return self.memory.set(scope, key, value, self.project_name())
+
+        return T
+
+    def _resolve_param(self, param, track, slot, channel):
+        if isinstance(param, int) or (isinstance(param, str) and param.isdigit()):
+            return int(param)
+        idx, sl = where(track, slot, channel)
+        plug = self.bridge.call("plugins", "getPluginName", idx, sl)
+        key = (idx, sl, plug)
+        if key not in self._param_cache:
+            count = self.bridge.call("plugins", "getParamCount", idx, sl)
+            self._param_cache[key] = self.bridge.values([("plugins", "getParamName", [p, idx, sl]) for p in range(count)], "")
+        names = self._param_cache[key]
+        exact = [i for i, n in enumerate(names) if n.lower() == param.lower()]
+        part = [i for i, n in enumerate(names) if param.lower() in n.lower()]
+        if exact or len(part) == 1:
+            return (exact or part)[0]
+        raise FLError("parametre '%s' ambigu ou introuvable sur %s : %s" % (param, plug, [names[i] for i in part][:12] or "aucun"))
+
+    def undo(self, group_id=None):
+        g = self.journal.find(group_id) if group_id else self.journal.last_active()
+        if not g:
+            return {"error": "rien a annuler"}
+        errors = self.fl.undo_group(g)
+        self.journal.save()
+        return {"undone": g["label"], "entries": len(g["entries"]), "errors": errors}
