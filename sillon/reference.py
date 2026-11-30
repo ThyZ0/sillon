@@ -112,6 +112,32 @@ def key_of(cvec):
             "name": best[1] + ("m" if best[2] == "mineur" else "")}
 
 
+def relative_fix(key, bars, C, f, S):
+    """Majeur et relatif mineur ont les MEMES notes : on tranche avec les accords joues (quel accord de tonique
+    revient le plus) et la basse (sur quelle note elle se pose). Sans ca, une prod sombre en Si mineur est lue
+    'Re majeur' et la composition devient joyeuse."""
+    t = NOTES.index(key["tonic"])
+    if key["mode"] == "majeur":
+        maj, mino = NOTES[t], NOTES[(t + 9) % 12] + "m"
+    else:
+        mino, maj = NOTES[t] + "m", NOTES[(t + 3) % 12]
+    chords = [c for b in bars for c in b["chords"]]
+    c_min, c_maj = chords.count(mino), chords.count(maj)
+    # basse : energie 40-160 Hz par classe de hauteur
+    sel = (f > 40) & (f < 160)
+    pcs = np.round(69 + 12 * np.log2(f[sel] / 440)).astype(int) % 12
+    lowE = np.array([S[sel][pcs == k].sum() for k in range(12)])
+    b_min, b_maj = lowE[NOTES.index(mino[:-1])], lowE[NOTES.index(maj)]
+    score_min = c_min - c_maj + (1.5 if b_min > b_maj * 1.15 else -1.5 if b_maj > b_min * 1.15 else 0)
+    out = dict(key)
+    if score_min > 0:
+        out.update(tonic=mino[:-1], mode="mineur", name=mino)
+    elif score_min < 0:
+        out.update(tonic=maj, mode="majeur", name=maj)
+    out["relative_check"] = {"accords_%s" % mino: c_min, "accords_%s" % maj: c_maj, "basse_favorise": mino if b_min > b_maj else maj}
+    return out
+
+
 def chord_of(cvec):
     best = (-1, "N")
     n = cvec / (np.linalg.norm(cvec) + 1e-9)
@@ -240,7 +266,7 @@ def analyze_style(path, title=None):
     drums = align_drums(drum_grid(bands, beats, period, n_bars))
     return {
         "title": title, "bpm": bpm, "bpm_alternatives": [round(bpm / 2, 1), round(bpm * 2, 1)],
-        "key": key, "bars": n_bars, "time_signature": "4/4 (suppose)",
+        "key": relative_fix(key, bars, C, f, S), "bars": n_bars, "time_signature": "4/4 (suppose)",
         "swing": swing_amount(bands["hats"], beats, period),
         "drums_one_bar": drums,
         "main_progression_4_bars": prog,

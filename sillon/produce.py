@@ -626,15 +626,27 @@ def expand(bp):
 
 
 def auto_melody(key_pc, minor, prog, cfg, rng, chords_per_bar):
-    """Motif de 2 mesures sur les notes des accords + notes de passage, repete et varie sur `loop_bars`."""
+    """Motif de 2 mesures repete et varie. Avec une humeur (cfg["mood"]) : gamme de l'humeur, contour (descendant,
+    chromatique...), notes de tension sur les temps forts, fin NON resolue pour le sombre/triste/gore."""
+    from . import moods
+    m = moods.MOODS.get(cfg.get("mood") or "", {})
+    mm = m.get("melody", {})
     lb = int(cfg.get("loop_bars", 4))
-    octave = cfg.get("octave", 5)
-    scale = scale_pcs(key_pc, minor)
-    density = cfg.get("density", 0.5)
-    cells = [[1, 1, 1, 1], [1.5, 0.5, 1, 1], [0.5, 0.5, 1, 2], [0.75, 0.75, 0.5, 2], [1, 0.5, 0.5, 2],
-             [0.5, 0.5, 0.5, 0.5, 2]] if density >= 0.5 else [[2, 2], [1.5, 0.5, 2], [3, 1], [1, 1, 2]]
+    octave = cfg.get("octave", mm.get("octave", 5))
+    scale = [(key_pc + d) % 12 for d in moods.SCALES[m["mode"]]] if m else scale_pcs(key_pc, minor)
+    density = cfg.get("density", mm.get("density", 0.5))
+    if mm.get("long"):
+        cells = [[2, 2], [3, 1], [1.5, 2.5], [4], [1, 3]]
+    elif density >= 0.5:
+        cells = [[1, 1, 1, 1], [1.5, 0.5, 1, 1], [0.5, 0.5, 1, 2], [0.75, 0.75, 0.5, 2], [1, 0.5, 0.5, 2],
+                 [0.5, 0.5, 0.5, 0.5, 2]]
+    else:
+        cells = [[2, 2], [1.5, 0.5, 2], [3, 1], [1, 1, 2]]
+    contour = mm.get("contour")
+    tension = [(key_pc + d) % 12 for d in mm.get("tension", [])]
+    ends = [(key_pc + d) % 12 for d in mm.get("end", [0])]
     motif = [rng.choice(cells), rng.choice(cells)]
-    notes, prev = [], 12 * (octave + 1) + key_pc
+    notes, prev = [], 12 * (octave + 1) + key_pc + (7 if contour == "descend" else 0)
     for b in range(lb):
         cell = motif[b % 2] if b < lb - 1 else rng.choice([[2, 2], [1, 3], [4]])
         idx = (b * chords_per_bar) % len(prog)
@@ -643,10 +655,26 @@ def auto_melody(key_pc, minor, prog, cfg, rng, chords_per_bar):
         t = 0.0
         for k, d in enumerate(cell):
             strong = t in (0, 2)
-            cands = [p for p in range(prev - 7, prev + 8) if p % 12 in (tones if strong or k == len(cell) - 1 else scale)]
-            if b == lb - 1 and k == len(cell) - 1:
-                cands = [p for p in range(prev - 7, prev + 8) if p % 12 == key_pc] or cands
-            p = min(cands, key=lambda q: abs(q - prev) + rng.random() * 3)
+            pool = tones if strong or k == len(cell) - 1 else scale
+            if contour == "chromatic" and not strong:
+                pool = scale + [(x + 1) % 12 for x in scale]  # demi-tons glissants
+            if tension and strong and rng.random() < 0.35:
+                pool = tension  # appui sur une note de tension (b2, b6, triton...)
+            cands = [p for p in range(prev - 7, prev + 8) if p % 12 in pool]
+            last = b == lb - 1 and k == len(cell) - 1
+            if last:
+                cands = [p for p in range(prev - 7, prev + 8) if p % 12 in ends] or cands
+            if not cands:
+                cands = [p for p in range(prev - 7, prev + 8) if p % 12 in scale]
+
+            def cost(q):
+                c = abs(q - prev) + rng.random() * 3
+                if contour == "descend":
+                    c += 2.5 if q > prev else 0  # la ligne tombe plus qu'elle ne monte
+                if contour == "repeat":
+                    c = abs(q - prev) * 2 + rng.random()
+                return c
+            p = min(cands, key=cost)
             notes.append({"pitch": p, "start": b * 4 + t, "length": d * 0.9, "velocity": 100 if strong else 85})
             prev, t = p, t + d
             if t >= 4:
@@ -701,6 +729,7 @@ def render(bp, ev, total_bars):
             last = None
             for s, d, p, v, slide in sorted(notes):
                 i = int(s * spb * SR)
+                p = p + float(cfg.get("detune", 0)) / 100.0  # desaccordage leger (sons "malades", inquietants)
                 if smp is not None:
                     y = pitched_sample(smp, p, d * spb, v, int(cfg.get("root", 60)))
                 elif sampled:  # vrai instrument echantillonne des packs FL (prioritaire sur le synthe)

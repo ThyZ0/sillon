@@ -60,6 +60,14 @@ L'utilisateur peut demander de refaire un morceau existant pour s'entrainer ou t
    Fige le kit : donne des noms de samples precis dans `drums.kit` (trouves avec `find_samples`) pour que chaque version garde les memes sons ; change un seul element a la fois entre deux versions.
 4. Dis honnetement ce qui est fidele (tempo, accords, basse) et ce qui est approximatif (melodie dans un mix avec voix). Rappelle en une ligne qu'une sortie publique d'un remake necessite les droits de l'original.
 
+### Ambiance : la respecter a tout prix
+Une demande sombre / triste / gore / melancolique ne doit JAMAIS sortir joyeuse. Passe toujours `mood` a `genre_template` (ou laisse-le deduire du texte).
+- **Tonalite** : mineur (ou phrygien/harmonique) des qu'il y a sombre, triste, gore, drill, horreur. Attention : majeur et relatif mineur ont les memes notes ; si l'analyse donne une tonalite majeure mais que la reference est sombre, verifie `relative_check` et prends le mineur.
+- **Grilles** : sombre = bII (demi-ton au-dessus de la tonique), i-VI-bII ; triste = i-VI-iv-v ; gore = #vii° / #iv° diminues, chromatisme. Evite III et VII qui eclaircissent.
+- **Melodie ecrite a la main** : ligne qui DESCEND, appuis sur b2 / b6 / triton, notes longues pour le triste, fin NON resolue (sur la quinte, la b2 ou la sensible, pas sur la tonique), registre grave (octave 4).
+- **Sons** : piano grave, choeurs, cordes, nappes ; legerement desaccordes (`"detune": -8` cents, -25 pour le gore) ; pas de glockenspiel joyeux dans l'aigu. Gore/Memphis : cowbell, choeurs dissonants, texture bande.
+- Verifie apres rendu : si l'analyse de ta preecoute donne une tonalite majeure, tu t'es trompe.
+
 ### Format du plan (`create_production`)
 ```json
 {"name": "Nuit Bleue", "bpm": 142, "key": "F#m", "swing": 0.08, "seed": 11, "target_lufs": -9,

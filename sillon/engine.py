@@ -532,14 +532,24 @@ class Engine:
               "arrangement, mix) : trap, drill, boom bap, lofi, rnb, afro, house, rage, cloud, jersey, pop. `genre` "
               "accepte aussi un nom d'artiste ou une description (\"drill FR sombre\", \"comme Ninho\"). Personnalise-le "
               "(melodie ecrite a la main surtout) puis create_production.",
-              {"genre": S, "key": S, "bpm": N, "name": S, "length": {"type": "string", "enum": ["short", "full"]}}, ["genre"])
-        def genre_template(genre, key=None, bpm=None, name=None, length="short"):
-            from . import genres
+              {"genre": S, "key": S, "bpm": N, "name": S, "length": {"type": "string", "enum": ["short", "full"]},
+               "mood": dict(S, description="sombre | triste | gore | melancolique | agressif | joyeux (deduit du texte sinon)")},
+              ["genre"])
+        def genre_template(genre, key=None, bpm=None, name=None, length="short", mood=None):
+            from . import genres, moods
             g = genre if genre in genres.GENRES else genres.match(genre)
-            if not g:
-                return {"error": "genre non reconnu", "available": sorted(genres.GENRES),
-                        "hint": "choisis le plus proche, ou analyse une reference avec analyze_reference"}
-            return genres.template(g, key, bpm, name, length)
+            note = None
+            if not g:  # genre inconnu ("underground FR"...) : le plus proche plutot qu'une erreur
+                g, note = "trap", "genre '%s' non repertorie : base trap, a adapter" % genre
+            res = genres.template(g, key, bpm, name, length)
+            md = mood if mood in moods.MOODS else moods.match(mood or "") or moods.match(genre)
+            if md:
+                res["plan"] = moods.apply(res["plan"], md)
+                res["mood"] = md
+                res["mood_rules"] = moods.MOODS[md]["melody"]
+            if note:
+                res["note"] = note
+            return res
 
         @tool("create_production", "control", "Production",
               "Compose et produit un morceau COMPLET a partir d'un plan JSON : MIDI multipiste (a importer dans FL), "
