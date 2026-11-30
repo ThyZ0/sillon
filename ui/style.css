@@ -109,6 +109,8 @@ main { flex: 1; min-height: 0; display: flex; }
   border-radius: 8px; padding: 8px 10px; font: inherit; }
 .composer button { width: 34px; height: 34px; border-radius: 8px; background: var(--accent); color: #1b1208; font-size: 14px; flex: none; }
 .composer #stop { background: var(--bad); color: #fff; }
+.composer #mic { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+.composer #mic.on { background: var(--bad); color: #fff; animation: blink 1s steps(2) infinite; }
 
 /* projet */
 .project { padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }

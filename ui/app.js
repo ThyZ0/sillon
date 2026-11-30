@@ -181,6 +181,26 @@ $("#input").addEventListener("input", autosize);
 function autosize() { const t = $("#input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; }
 $("#stop").onclick = () => api("/api/stop", { conv: convId });
 
+// ---------------------------------------------------------------- dictee vocale (si le moteur web la propose)
+(() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return;
+  const mic = $("#mic");
+  mic.hidden = false;
+  let rec = null;
+  mic.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR();
+    rec.lang = "fr-FR"; rec.interimResults = true; rec.continuous = false;
+    const base = $("#input").value ? $("#input").value + " " : "";
+    rec.onresult = (e) => { $("#input").value = base + Array.from(e.results).map((r) => r[0].transcript).join(""); autosize(); };
+    rec.onerror = (e) => { $("#input").placeholder = "Dictée indisponible (" + e.error + ")"; };
+    rec.onend = () => { rec = null; mic.classList.remove("on"); $("#input").focus(); };
+    mic.classList.add("on");
+    rec.start();
+  };
+})();
+
 // ---------------------------------------------------------------- projet
 $("#refresh").onclick = async () => {
   $("#refresh").disabled = true; $("#project").innerHTML = `<div class="empty">Lecture du projet…</div>`;
