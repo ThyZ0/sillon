@@ -9,7 +9,9 @@ import subprocess
 import sys
 
 STEMS = ("vocals", "drums", "bass", "other")
-NAMES_FR = {"vocals": "voix", "drums": "batterie", "bass": "basse", "other": "instruments"}
+STEMS_6 = ("vocals", "drums", "bass", "piano", "guitar", "other")  # modele htdemucs_6s : piano et guitare isoles
+NAMES_FR = {"vocals": "voix", "drums": "batterie", "bass": "basse", "other": "instruments", "piano": "piano",
+            "guitar": "guitare"}
 
 
 def available():
@@ -21,12 +23,16 @@ def available():
         return False
 
 
-def separate(path, out_root: pathlib.Path, model="htdemucs", timeout=1800):
-    """-> {stem: chemin wav}. Resultat mis en cache (meme fichier = pas de recalcul)."""
+def separate(path, out_root: pathlib.Path, model="htdemucs", timeout=2400):
+    """-> {stem: chemin wav}. Resultat mis en cache (meme fichier = pas de recalcul).
+    model="htdemucs_6s" isole en plus le piano et la guitare (releve plus propre, un peu plus lent)."""
     path = pathlib.Path(path)
-    key = hashlib.sha1((str(path.resolve()) + str(path.stat().st_size)).encode()).hexdigest()[:10]
+    stems = STEMS_6 if model.endswith("6s") else STEMS
+    key = hashlib.sha1((str(path.resolve()) + str(path.stat().st_size) + model).encode()).hexdigest()[:10]
+    if model == "htdemucs":  # compatibilite avec les separations deja faites
+        key = hashlib.sha1((str(path.resolve()) + str(path.stat().st_size)).encode()).hexdigest()[:10]
     folder = out_root / ("%s - %s" % (path.stem[:50], key))
-    done = {s: folder / ("%s.wav" % NAMES_FR[s]) for s in STEMS}
+    done = {s: folder / ("%s.wav" % NAMES_FR[s]) for s in stems}
     instru = folder / "instru (sans voix).wav"
     if all(p.exists() for p in done.values()):
         _instru(done, instru)
@@ -41,7 +47,7 @@ def separate(path, out_root: pathlib.Path, model="htdemucs", timeout=1800):
     if r.returncode != 0 or not src.exists():
         raise RuntimeError("echec de la separation : " + (r.stderr or r.stdout)[-500:])
     folder.mkdir(parents=True, exist_ok=True)
-    for s in STEMS:
+    for s in stems:
         (src / ("%s.wav" % s)).replace(done[s])
     try:
         src.rmdir()
@@ -56,7 +62,7 @@ def _instru(done, out):
     if out.exists():
         return
     import soundfile as sf
-    parts = [sf.read(str(done[s]), always_2d=True, dtype="float32") for s in ("drums", "bass", "other")]
+    parts = [sf.read(str(p), always_2d=True, dtype="float32") for s, p in done.items() if s != "vocals"]
     n = min(len(x) for x, _ in parts)
     mix = sum(x[:n] for x, _ in parts)
     sf.write(str(out), mix, parts[0][1], subtype="PCM_24")

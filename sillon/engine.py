@@ -409,11 +409,24 @@ class Engine:
             else:
                 path, title = reference.fetch(source, self.data / "references")
             stems = None
+            from . import transcriber, notes as nt
             if separate and sep.available():
-                self.activity = {"tool": "transcribe_reference", "label": "Separation voix/batterie/basse/instruments (IA locale, ~1-3 min)", "args": {}}
+                self.activity = {"tool": "transcribe_reference", "label": "Separation en 6 pistes (IA locale, ~1-2 min)", "args": {}}
                 self.emit("activity", self.activity)
-                stems = sep.separate(path, produce.OUT / "Pistes separees")
-            res = reference.transcribe(str(path), start_bar, bars, title or pathlib.Path(str(path)).name, stems)
+                stems = sep.separate(path, produce.OUT / "Pistes separees", model="htdemucs_6s")
+            name = title or pathlib.Path(str(path)).name
+            res = None
+            if stems and nt.available():  # releve v2 : temps reels, notes par piste, nettoyage, accords symbolises
+                self.activity = {"tool": "transcribe_reference", "label": "Releve des notes piste par piste", "args": {}}
+                self.emit("activity", self.activity)
+                try:
+                    res = transcriber.transcribe(str(path), stems, start_bar, bars, name)
+                    self.last_transcription = res
+                except Exception as e:
+                    res = None
+                    fallback = str(e)[:200]
+            if res is None:
+                res = reference.transcribe(str(path), start_bar, bars, name, stems)
             if stems:
                 res["stems"] = stems
             res["midi"] = export_transcription(res)
@@ -453,6 +466,19 @@ class Engine:
             out = folder / ("Releve - %s.mid" % pianoroll.safe(tr.get("title") or "morceau"))
             f.save(str(out))
             return str(out)
+
+        @tool("render_transcription", "control", "Releve en WAV",
+              "Rejoue le DERNIER releve (transcribe_reference) proprement : accords en voicings enchaines, basse et "
+              "melodie relevees, batterie relevee, avec les instruments echantillonnes. Sort un WAV + MIDI. "
+              "`chord_sound`/`lead_sound` optionnels (piano, epiano, pad, choir, bell, glock...).",
+              {"chord_sound": S, "lead_sound": S, "name": S})
+        def render_transcription(chord_sound="piano", lead_sound="bell", name=None):
+            from . import transcriber, produce
+            tr = getattr(self, "last_transcription", None)
+            if not tr:
+                return {"error": "aucun releve v2 en memoire : lance transcribe_reference d'abord"}
+            r = produce.produce(transcriber.plan_from(tr, name, None, chord_sound, lead_sound))
+            return {k: r[k] for k in ("wav", "midi", "folder", "duration_s", "samples_used")}
 
         @tool("separate_stems", "control", "Separation de pistes",
               "Separe un morceau (fichier, lien ou 'artiste titre') en 4 pistes : voix, batterie, basse, instruments "
