@@ -443,6 +443,20 @@ class Engine:
                     "crest_factor_db", "loudness_range_lu", "bands_db_rel", "stereo")},
                     "tracks_listened": [names[t] for t in profiles], "track_bands_db": {names[t]: p for t, p in profiles.items()}}
 
+        @tool("analyze_vocal", "control", "Analyse de voix",
+              "Analyse une VOIX : tonalite chantee, tessiture, justesse (ecart en cents), conseil Pitcher (Key/Scale/"
+              "Speed). source = fichier audio, ou track = piste mixer a ecouter isolee (solo temporaire).",
+              {"source": S, "track": I, "seconds": N})
+        def analyze_vocal(source=None, track=None, seconds=12):
+            if source:
+                x, sr = audio.load(source)
+            elif track is not None:
+                res = T["listen"]["fn"](seconds=seconds, track=track)
+                x, sr = audio.load(res["capture_file"])
+            else:
+                raise ValueError("indique source (fichier) ou track (piste mixer)")
+            return audio.analyze_vocal(x, sr)
+
         @tool("match_eq", "read", "EQ de correspondance",
               "Calcule les corrections d'EQ (frequence, gain, type) pour rapprocher l'equilibre spectral d'une "
               "source de celui d'une reference. source/reference = chemin audio, ou 'last_listen' (derniere ecoute) "

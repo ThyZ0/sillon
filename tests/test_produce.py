@@ -65,3 +65,19 @@ def test_midi_structure_and_bad_notes_clamped():
     assert {"Kick", "Snare", "Hat", "Pad", "808", "Lead"} <= set(names)
     assert all(m.channel == 9 for m in names["Kick"]) and all(m.channel == 0 for m in names["Pad"])
     assert all(0 <= m.note <= 127 and m.velocity <= 127 for m in names["Lead"])
+
+
+@needs_packs
+def test_vocal_chop_texture_and_master_color():
+    plan = copy.deepcopy(PLAN)
+    plan["tracks"].append({"name": "Chop", "role": "melody", "sample": "Laurie Webb Ahh", "root": 60,
+                           "notes": [{"pitch": 60, "start": 0, "length": 0.5}, {"pitch": 67, "start": 1, "length": 0.5}]})
+    plan["sections"][1]["play"].append("Chop")
+    plan["texture"] = {"type": "vinyl", "level_db": -30}
+    plan["master"] = {"lofi": 0.5, "warmth": 0.3, "width": 1.2}
+    res = produce.produce(plan)
+    assert "Laurie Webb Ahh" in res["samples_used"]["Chop"]
+    assert any(p.endswith("texture.wav") for p in res["stems"])
+    plan2 = copy.deepcopy(plan)
+    plan2["tracks"][-1]["sample"] = "zzz introuvable"
+    assert "AUCUN SAMPLE" in produce.produce(plan2)["samples_used"]["Chop"]

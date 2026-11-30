@@ -142,6 +142,8 @@ def pick_sample(role, choice, seed):
         if found:
             cands = found  # deja trie par pertinence
         else:
+            if not role:  # recherche libre sans resultat : surtout pas un sample au hasard
+                return None, None
             found = sorted(find_samples(role, None, limit=0))
             if not found:
                 return None, None
@@ -269,6 +271,54 @@ def synth(sound, pitch, dur, vel, glide_from=None):
     y = 0.6 * saw(f * vib, t) + 0.4 * np.sign(np.sin(2 * np.pi * f * vib * t))
     y = lowpass(y, 3800) * env_adsr(n, 0.01, 0.4, 0.75, 0.15, dur)
     return np.stack([y, y], 1) * a * 0.2
+
+
+def pitched_sample(smp, pitch, dur, vel, root=60):
+    """Joue un sample a la hauteur `pitch` (re-echantillonnage : plus aigu = plus court, facon vocal chop)."""
+    ratio = 2 ** ((pitch - root) / 12)
+    n = min(int(len(smp) / ratio), int((dur + 0.05) * SR))
+    if n <= 0:
+        return np.zeros((1, 2))
+    idx = np.arange(n) * ratio
+    y = np.stack([np.interp(idx, np.arange(len(smp)), smp[:, c]) for c in range(2)], 1)
+    fade = min(n, int(0.01 * SR))
+    y[-fade:] *= np.linspace(1, 0, fade)[:, None]
+    return y * (vel / 127) * 0.6
+
+
+def texture(kind, length, level_db, seed=5):
+    """Couche d'ambiance sous tout le morceau : vinyl, tape (souffle), rain."""
+    rng = np.random.default_rng(seed)
+    g = 10 ** (level_db / 20)
+    if kind == "vinyl":
+        y = lowpass(rng.normal(0, 0.15, length), 4000)
+        clicks = (rng.random(length) < 8 / SR) * rng.normal(0, 3, length)
+        y = y + lowpass(clicks, 6000)
+    elif kind == "rain":
+        y = signal.sosfilt(signal.butter(2, [800, 9000], "bandpass", fs=SR, output="sos"), rng.normal(0, 0.5, length))
+        y *= 0.7 + 0.3 * np.abs(lowpass(rng.normal(0, 1, length), 3))
+    else:  # tape
+        y = lowpass(np.cumsum(rng.normal(0, 0.02, length)) * 0.02 + rng.normal(0, 0.1, length), 7000)
+    y = y / (np.abs(y).max() + 1e-9)
+    return np.stack([y, np.roll(y, 37)], 1) * g
+
+
+def master_color(x, cfg):
+    """lofi (0..1) : filtre + reduction de bits + saturation ; width (0..2) : largeur stereo ; warmth (0..1)."""
+    lofi = float(cfg.get("lofi", 0))
+    if lofi > 0:
+        x = np.stack([lowpass(x[:, c], 16000 - 9000 * lofi) for c in range(2)], 1)
+        bits = 16 - 6 * lofi
+        q = 2 ** bits
+        x = np.round(x * q) / q
+    if cfg.get("warmth"):
+        d = 1 + 3 * float(cfg["warmth"])
+        x = np.tanh(x * d) / np.tanh(d)
+    if cfg.get("width") is not None:
+        mid, side = (x[:, 0] + x[:, 1]) / 2, (x[:, 0] - x[:, 1]) / 2
+        side = side * float(cfg["width"])
+        x = np.stack([mid + side, mid - side], 1)
+    return x
 
 
 def reverb_ir(seconds=1.8, seed=1):
@@ -490,10 +540,17 @@ def render(bp, ev, total_bars):
         else:
             cfg = next((t for t in bp.get("tracks", []) if t["name"] == inst), {})
             sound = cfg.get("sound", "pluck")
+            smp = None
+            if cfg.get("sample"):  # instrument a base de sample (vocal chop, texture jouee...)
+                spath, smp = pick_sample(None, cfg["sample"], seed)
+                used[inst] = spath or "AUCUN SAMPLE pour '%s' : synthe '%s' utilise" % (cfg["sample"], sound)
             last = None
             for s, d, p, v, slide in sorted(notes):
                 i = int(s * spb * SR)
-                y = synth(sound, p, d * spb, v, glide_from=last if slide else None)
+                if smp is not None:
+                    y = pitched_sample(smp, p, d * spb, v, int(cfg.get("root", 60)))
+                else:
+                    y = synth(sound, p, d * spb, v, glide_from=last if slide else None)
                 seg = y[: max(0, length - i)]
                 buf[i: i + len(seg)] += seg
                 last = p
@@ -513,8 +570,13 @@ def render(bp, ev, total_bars):
             cfg = next((t for t in bp.get("tracks", []) if t["name"] == k), {})
             if cfg.get("sound") in ("pad", "strings", "keys", "arp", "pluck"):
                 stems[k] = stems[k] * duck[:, None]
+    tex = bp.get("texture")
+    if tex:
+        stems["texture"] = texture(tex.get("type", "vinyl"), length, float(tex.get("level_db", -30)))
     mix = sum(stems.values()) if stems else np.zeros((length, 2))
     mix = signal.sosfilt(signal.butter(2, 28, "high", fs=SR, output="sos"), mix, axis=0)
+    if bp.get("master"):
+        mix = master_color(mix, bp["master"])
     mix = master(mix, float(bp.get("target_lufs", -10)))
     return mix, stems, used
 

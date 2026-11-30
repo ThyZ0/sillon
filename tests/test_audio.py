@@ -41,3 +41,17 @@ def test_silence_flagged():
 def test_clip_count():
     s = np.clip(sine(440, 1.5, 1), -1, 1)
     assert audio.analyze(np.stack([s, s], 1), SR)["clipped_samples"] > 0
+
+
+def test_vocal_key_range_and_tuning():
+    # "voix" synthetique : gamme de la mineur, notes tenues, 20 cents trop haut, avec harmoniques
+    notes = [57, 60, 64, 62, 60, 59, 57, 64, 65, 64, 62, 60]
+    t = np.arange(int(0.4 * SR)) / SR
+    parts = []
+    for n in notes:
+        f = 440 * 2 ** ((n + 0.2 - 69) / 12)
+        parts.append(sum(np.sin(2 * np.pi * f * k * t) / k for k in range(1, 5)) * np.hanning(len(t)) * 0.3)
+    v = audio.analyze_vocal(np.concatenate(parts), SR)
+    assert v["key"]["name"] in ("Am", "C"), v["key"]
+    assert 15 <= v["tuning"]["global_offset_cents"] <= 25, v["tuning"]
+    assert v["range"][0].startswith(("A3", "G#3")) and v["range"][1].startswith(("F4", "E4"))

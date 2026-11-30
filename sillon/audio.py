@@ -150,6 +150,60 @@ def sibilance(mono, sr):
             if loud.any() else None}
 
 
+def pitch_track(mono, sr, fmin=70, fmax=1000):
+    """Hauteur par trame (autocorrelation normalisee, facon YIN simplifiee). -> (midi float, clarte) par trame voisee."""
+    if sr != 22050:
+        mono = signal.resample_poly(mono, 22050, sr)
+        sr = 22050
+    n, hop = 2048, 256
+    lo, hi = int(sr / fmax), int(sr / fmin)
+    out = []
+    win = np.hanning(n)
+    rms_all = np.sqrt(np.mean(mono ** 2)) + 1e-12
+    for i in range(0, len(mono) - n, hop):
+        fr = mono[i:i + n] * win
+        if np.sqrt(np.mean(fr ** 2)) < rms_all * 0.3:
+            continue
+        spec = np.fft.rfft(fr, 2 * n)
+        ac = np.fft.irfft(np.abs(spec) ** 2)[:n]
+        ac = ac / (ac[0] + 1e-12)
+        k = lo + int(np.argmax(ac[lo:hi]))
+        if ac[k] < 0.6:
+            continue
+        # interpolation parabolique du pic
+        a, b, c = ac[k - 1], ac[k], ac[k + 1] if k + 1 < n else ac[k]
+        off = 0.5 * (a - c) / (a - 2 * b + c) if (a - 2 * b + c) != 0 else 0
+        f0 = sr / (k + off)
+        out.append((69 + 12 * np.log2(f0 / 440), float(ac[k])))
+    return out
+
+
+def analyze_vocal(x, sr):
+    """Tonalite chantee, tessiture, justesse (ecart en cents a la note la plus proche)."""
+    from .reference import key_of, NOTES
+    mono = x.mean(1) if x.ndim > 1 else x
+    track = pitch_track(mono, sr)
+    if len(track) < 20:
+        return {"error": "pas assez de passages chantes/voises detectes (voix trop courte, trop bruitee, ou pas une voix)"}
+    midi = np.array([m for m, _ in track])
+    hist = np.zeros(12)
+    for m in midi:
+        hist[int(round(m)) % 12] += 1
+    key = key_of(hist)
+    cents = (midi - np.round(midi)) * 100
+    lo, hi = np.percentile(midi, 5), np.percentile(midi, 95)
+    name = lambda m: NOTES[int(round(m)) % 12] + str(int(round(m)) // 12 - 1)
+    return {"key": key, "range": [name(lo), name(hi)], "range_semitones": round(float(hi - lo), 1),
+            "median_note": name(np.median(midi)), "voiced_frames": len(track),
+            "tuning": {"mean_abs_cents": round(float(np.mean(np.abs(cents))), 1),
+                       "global_offset_cents": round(float(np.median(cents)), 1)},
+            "pitch_classes_histogram": {NOTES[i]: int(hist[i]) for i in range(12) if hist[i]},
+            "advice": ("Pitcher : Key = %s, Scale = %s. Ecart moyen %.0f cents : %s" % (
+                key["tonic"], "Major" if key["mode"] == "majeur" else "Minor", float(np.mean(np.abs(cents))),
+                "correction legere (Speed lente) pour garder le naturel" if np.mean(np.abs(cents)) < 15
+                else "correction marquee utile ; Speed rapide pour l'effet autotune moderne"))}
+
+
 def compare(a, b):
     """Differences de bandes et de sonie entre deux analyses (ex: ta voix vs une reference)."""
     out = {"bands_diff_db": {k: round(a["bands_db_rel"][k] - b["bands_db_rel"][k], 1) for k in a.get("bands_db_rel", {})
