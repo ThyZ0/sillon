@@ -131,6 +131,14 @@ function renderConv() {
               <div class="btns"><button class="btn alt" data-open="${esc(v.folder)}">Dossier</button></div></div>`).join("");
           } catch { /* ignore */ }
         }
+        if (b.name === "transcribe_reference" && b.result && !b.error) {
+          try {
+            const r = JSON.parse(b.result);
+            extra = `<div class="prod"><div class="prod-t">Relevé : ${esc(r.title || "")} · ${esc(r.bpm)} BPM · ${esc((r.key || {}).name || "")}</div>
+              <div class="btns">${r.midi ? `<button class="btn" data-reveal="${esc(r.midi)}">MIDI du relevé à glisser dans FL</button>` : ""}
+              ${r.stems && r.stems.instrumental ? `<button class="btn alt" data-reveal="${esc(r.stems.instrumental)}">Instru sans voix</button>` : ""}</div></div>`;
+          } catch { /* ignore */ }
+        }
         if (b.name === "separate_stems" && b.result && !b.error) {
           try {
             const st = JSON.parse(b.result);

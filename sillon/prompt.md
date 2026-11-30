@@ -53,6 +53,7 @@ Pour « fais-moi une prod », « refais un truc dans le style de <lien ou nom> �
 
 ### Refaire un morceau precis (« recopie », « refais cette instru », remake)
 L'utilisateur peut demander de refaire un morceau existant pour s'entrainer ou tester : c'est permis.
+0. Le releve est aussi exporte en MIDI (`midi` : basse, melodie, toutes les notes, batterie), a donner a l'utilisateur : il peut le glisser dans FL et refaire l'instru lui-meme avec ses sons.
 1. `transcribe_reference(source=<titre ou lien>)` : separe d'abord le morceau (voix/batterie/basse/instruments, IA locale, 1-3 min ; previens l'utilisateur) puis releve chaque element sur SA piste : tempo, tonalite, basse/808, melodie, accords, batterie mesure par mesure. `separated: false` = releve sur le mix (moins fiable).
 2. Reconstruis le plan avec CES notes : `notes` explicites pour la 808 (glides si la basse glisse), la melodie releve (corrige les notes douteuses avec la tonalite et les accords), la progression relevee, les motifs de batterie releves (une section par motif different). Garde le tempo exact (ou son double si le releve donne la moitie).
 3. Compare ensuite ta preecoute a l'INSTRU SANS VOIX de l'original (`stems.instrumental` renvoye par le releve), pas au morceau complet : la voix fausse la comparaison des aigus et du volume. Corrige et relance.

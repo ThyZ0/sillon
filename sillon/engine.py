@@ -416,7 +416,43 @@ class Engine:
             res = reference.transcribe(str(path), start_bar, bars, title or pathlib.Path(str(path)).name, stems)
             if stems:
                 res["stems"] = stems
+            res["midi"] = export_transcription(res)
             return res
+
+        def export_transcription(tr):
+            """Releve -> fichier MIDI multipiste (basse, melodie, toutes les notes, batterie) a glisser dans FL."""
+            import mido
+            from . import produce
+            folder = produce.OUT / "Releves MIDI"
+            folder.mkdir(parents=True, exist_ok=True)
+            f = mido.MidiFile(ticks_per_beat=96)
+            meta = mido.MidiTrack()
+            f.tracks.append(meta)
+            meta.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(float(tr["bpm"]))))
+
+            def track(name, notes, ch=0):
+                t = mido.MidiTrack()
+                f.tracks.append(t)
+                t.append(mido.MetaMessage("track_name", name=name))
+                ev = []
+                for n in notes or []:
+                    a, b = int(n["start"] * 96), int((n["start"] + n["length"]) * 96)
+                    ev += [(a, 1, mido.Message("note_on", channel=ch, note=int(n["pitch"]), velocity=int(n.get("velocity", 100)))),
+                           (b, 0, mido.Message("note_off", channel=ch, note=int(n["pitch"]), velocity=0))]
+                now = 0
+                for tick, _, m in sorted(ev, key=lambda e: (e[0], e[1])):
+                    t.append(m.copy(time=tick - now))
+                    now = tick
+            track("Basse 808", tr.get("bass_notes"))
+            track("Melodie", tr.get("melody_notes"))
+            track("Toutes les notes", tr.get("all_notes_instruments"))
+            for name, gm in (("kick", 36), ("snare", 38), ("hats", 42)):
+                rows = (tr.get("drums_per_bar") or {}).get(name) or []
+                track(name.capitalize(), [{"pitch": gm, "start": b * 4 + k * 0.25, "length": 0.25}
+                                          for b, row in enumerate(rows) for k, c in enumerate(row) if c == "x"], 9)
+            out = folder / ("Releve - %s.mid" % pianoroll.safe(tr.get("title") or "morceau"))
+            f.save(str(out))
+            return str(out)
 
         @tool("separate_stems", "control", "Separation de pistes",
               "Separe un morceau (fichier, lien ou 'artiste titre') en 4 pistes : voix, batterie, basse, instruments "
