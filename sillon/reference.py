@@ -352,9 +352,17 @@ def transcribe(path, start_bar=None, bars=8, title=None, stems=None):
     if vals:
         med = np.median(vals)
         bass_p = [None if p is None else p + 12 * round((med - p) / 12) for p in bass_p]
-    return {"title": title, "bpm": bpm, "key": key_of(C.sum(1)), "start_bar": start_bar, "bars": bars,
+    # tonalite : chroma + notes de basse ponderees par leur duree (la basse revient sur la tonique)
+    bass_notes = _notes_from_steps(bass_p, 0.25)
+    bh = np.zeros(12)
+    for n_ in bass_notes:
+        bh[n_["pitch"] % 12] += n_["length"]
+    cvec = C.sum(1)
+    if bh.sum():
+        cvec = cvec / (cvec.sum() + 1e-9) + 1.5 * bh / bh.sum()
+    return {"title": title, "bpm": bpm, "key": key_of(cvec), "start_bar": start_bar, "bars": bars,
             "separated": bool(stems),
-            "bass_notes": _notes_from_steps(bass_p, 0.25), "melody_notes": _notes_from_steps(mel_p, 0.25, 2),
+            "bass_notes": bass_notes, "melody_notes": _notes_from_steps(mel_p, 0.25, 2),
             "chords_per_half_bar": chords, "drums_per_bar": drums,
             "note": "Releve automatique a partir du mix : la basse et l'accord sont fiables, la melodie est une "
                     "estimation de la ligne principale (polyphonie, voix et effets la brouillent). Les temps sont en "
