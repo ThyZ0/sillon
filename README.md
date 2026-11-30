@@ -112,8 +112,30 @@ importés.
 6. Il **place la voix dans la prod** : il mesure la sonie de la voix seule et de la prod sans la voix, puis règle
    le fader.
 
-Les paramètres sont reconnus par leur sens, en français comme en anglais. Testé sur signaux synthétiques ; sur le
-vrai FL, seules les cartes de paramètres de l'EQ 2 sont vérifiées pour l'instant.
+Les paramètres sont reconnus par leur sens, en français comme en anglais. Sur le vrai FL, les cartes de paramètres
+de l'EQ 2, du Fruity Compressor et du Reeverb 2 (noms français) sont vérifiées ; l'application complète reste à
+tester sur une vraie session.
+
+Seules les **résonances fixes** sont coupées : celles qui restent présentes quelle que soit la note chantée.
+Sur une voix chantée, les pics du spectre moyen sont surtout les notes elles-mêmes ; les couper abîmait la mélodie.
+
+**Autres outils voix :**
+- **« Comme la voix de X »** (`reference=`) : la voix du morceau de référence est isolée, puis Sillon mesure son
+  équilibre, sa compression et sa reverb (la traîne après les phrases). Ta voix vise ce profil.
+- **`balance_vocals`** : lead, doubles, backs et adlibs sont écoutés un par un, puis placés en niveau et en stéréo.
+- **`mix_vocal_file`** : mix d'une voix en fichier, sans FL. La chaîne de traitement :
+  1. réduction de bruit, seulement si de vrais silences permettent d'apprendre le bruit ;
+  2. respirations adoucies ;
+  3. passe-haut et EQ ;
+  4. de-esser dynamique ;
+  5. compresseur à anticipation ;
+  6. saturation ;
+  7. doubles gauche/droite ;
+  8. reverb avec une vraie réponse impulsionnelle FL ;
+  9. delay au tempo ;
+  10. autotune optionnel (vocodeur WORLD, vitesse du hard tune au naturel).
+
+  Tu obtiens la voix mixée, le mix avec l'instru et les réglages à refaire dans FL.
 
 ## Outils avancés
 
@@ -143,8 +165,37 @@ vrai FL, seules les cartes de paramètres de l'EQ 2 sont vérifiées pour l'inst
   - tonalité, déduite du chroma et pondérée par la basse.
 - **Test réel sur « MNG Act 3 N°VII »** : 140 BPM, ré# mineur et basse Si / Do# / Ré# relevés correctement.
   La mélodie passe de 2 notes lisibles sur le mix à 12 notes sur la piste séparée.
-- **Prérequis** : `pip install torch --index-url https://download.pytorch.org/whl/cpu` puis `pip install demucs`.
-  Sans ces paquets, le relevé se fait sur le mix complet et il est moins précis.
+- **Relevé v2** :
+  - séparation en 6 pistes : voix, batterie, basse, piano, guitare, autres ;
+  - tempo précis, chaque temps recalé sur les vrais coups de batterie ;
+  - Basic Pitch (Spotify) lancé piste par piste ;
+  - filtre des fuites de batterie, registres respectés ;
+  - accords symbolisés, un par demi-mesure.
+- **Rendu du relevé** (`render_transcription`) : les sons et le kit sont choisis par **reconnaissance de timbre**.
+  Chaque son disponible est comparé aux pistes séparées de l'original. Export MIDI et WAV.
+- **`render_midi`** : n'importe quel MIDI en WAV.
+- **`fidelity_score`** : note de 0 à 100 de la ressemblance avec une référence (harmonie, rythme, spectre, sonie).
+- **Prérequis** :
+  - `pip install torch --index-url https://download.pytorch.org/whl/cpu` puis `pip install demucs` ;
+  - un Python 3.11 isolé dans `%APPDATA%\Sillon\basic-pitch-env`, avec `basic-pitch[onnx] librosa pyworld`, pour le
+    relevé v2 et l'autotune.
+
+  Sans ces paquets, Sillon se rabat sur des méthodes plus simples, moins précises.
+
+## Ambiances et références
+
+- **Moteur d'ambiance** : sombre, triste, gore, mélancolique, agressif ou joyeux. Chaque ambiance fixe la gamme
+  (phrygien, mineur harmonique…), les grilles, la manière d'écrire la mélodie (contour, notes de tension, fin non
+  résolue) et les sons. Une demande sombre ne sort plus joyeuse.
+- **Tonalité** : mineur et relatif majeur sont départagés par les accords réellement joués et par la basse.
+- **D'une référence**, une prod reprend automatiquement l'équilibre spectral, la largeur stéréo, le **groove**
+  (micro-décalages de chaque double-croche) et l'équilibre batterie / basse / musique.
+
+## Mastering des prods
+
+- Équilibrage automatique des pistes par rôle.
+- Glue douce, soft clip des seules crêtes, puis un vrai limiteur : plafond -1 dBTP, 6 dB de limitation au maximum.
+- Couleur du master dosée en parallèle. Le volume vise -9 à -11 LUFS sans écraser.
 
 ## Sortie sur les plateformes
 
