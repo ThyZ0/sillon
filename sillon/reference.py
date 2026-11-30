@@ -194,6 +194,28 @@ def align_drums(grid):
     return out
 
 
+def groove_template(env, beats, period, n_bars):
+    """Micro-timing : decalage moyen (en fraction de double-croche) de chaque pas 0-15, la ou il y a un coup.
+    C'est le 'feel' du morceau (snare en retard, hats pousses, swing...)."""
+    sums, counts = np.zeros(16), np.zeros(16)
+    thr = np.percentile(env, 85)
+    q = period / 4
+    for b in range(min(n_bars, len(beats) // 4)):
+        for s in range(16):
+            center = beats[b * 4] + s * q
+            lo, hi = int(center - q * 0.45), int(center + q * 0.45)
+            if lo < 0 or hi >= len(env):
+                continue
+            seg = env[lo:hi + 1]
+            k = int(np.argmax(seg))
+            if seg[k] > thr:
+                sums[s] += (lo + k - center) / q
+                counts[s] += 1
+    g = np.where(counts >= 3, sums / np.maximum(counts, 1), 0.0)
+    g = g - np.median(g[counts >= 3]) if (counts >= 3).any() else g  # on retire un decalage global (latence)
+    return [round(float(np.clip(x, -0.35, 0.35)), 3) for x in g]
+
+
 def swing_amount(env, beats, period):
     """Decalage moyen des 16e paires (0 = droit, ~0.33 = triolet)."""
     offs = []
@@ -268,6 +290,7 @@ def analyze_style(path, title=None):
         "title": title, "bpm": bpm, "bpm_alternatives": [round(bpm / 2, 1), round(bpm * 2, 1)],
         "key": relative_fix(key, bars, C, f, S), "bars": n_bars, "time_signature": "4/4 (suppose)",
         "swing": swing_amount(bands["hats"], beats, period),
+        "groove": groove_template(env, beats, period, n_bars),
         "drums_one_bar": drums,
         "main_progression_4_bars": prog,
         "harmonic_rhythm_example": [b["chords"] for b in bars[:8]],

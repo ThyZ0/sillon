@@ -380,8 +380,10 @@ class Engine:
               "moitie), tonalite, progression d'accords, grille de batterie sur 1 mesure, swing, structure (sections "
               "par energie), sub/808, sonie et equilibre spectral. Sert a composer DANS LE STYLE, pas a copier.",
               {"source": dict(S, description="URL, chemin de fichier audio, OU simple texte (artiste + titre, ou style) : "
-                                                 "Sillon cherche alors lui-meme un morceau correspondant")}, ["source"])
-        def analyze_reference(source):
+                                                 "Sillon cherche alors lui-meme un morceau correspondant"),
+               "separate": dict(B, description="separe aussi la reference (~1-2 min) : equilibre batterie/basse/musique + instru sans voix")},
+              ["source"])
+        def analyze_reference(source, separate=False):
             from . import reference
             title = None
             if os.path.exists(source):
@@ -390,6 +392,18 @@ class Engine:
                 path, title = reference.fetch(source, self.data / "references")
             res = reference.analyze_style(str(path), title or pathlib.Path(str(path)).name)
             res["audio_file"] = str(path)
+            if separate:
+                from . import separate as sep, produce
+                if sep.available():
+                    self.activity = {"tool": "analyze_reference", "label": "Separation de la reference (equilibre des elements)", "args": {}}
+                    self.emit("activity", self.activity)
+                    st = sep.separate(path, produce.OUT / "Pistes separees")
+                    lv = {}
+                    for k, g in (("drums", "drums"), ("bass", "bass"), ("other", "music")):
+                        x_, _ = audio.load(st[k])
+                        lv[g] = produce._active_db(x_)
+                    res["element_balance_db"] = {g: round(v - lv["drums"], 1) for g, v in lv.items() if v is not None}
+                    res["instrumental"] = st["instrumental"]
             self.last_reference = res
             self.emit("analysis", dict(res["sound"], source="Reference : %s" % (title or path),
                                        bands_db_rel=res["sound"]["bands_db_rel"]))
@@ -467,6 +481,14 @@ class Engine:
             out = folder / ("Releve - %s.mid" % pianoroll.safe(tr.get("title") or "morceau"))
             f.save(str(out))
             return str(out)
+
+        @tool("fidelity_score", "read", "Note de fidelite",
+              "Note de 0 a 100 la ressemblance entre un rendu et une reference (harmonie, rythme, spectre, sonie). "
+              "Compare toujours a l'instru SANS VOIX de la reference quand elle existe. Sert a savoir objectivement si "
+              "une nouvelle version est meilleure.", {"render": S, "original": S, "bpm": N}, ["render", "original"])
+        def fidelity_score(render, original, bpm=None):
+            from . import fidelity
+            return fidelity.score(render, original, bpm)
 
         @tool("render_transcription", "control", "Releve en WAV",
               "Rejoue le DERNIER releve (transcribe_reference) proprement : accords en voicings enchaines, basse et "
@@ -561,6 +583,10 @@ class Engine:
             ref = getattr(self, "last_reference", None)
             if ref and plan.get("match_bands", True) is not False and not isinstance(plan.get("match_bands"), dict):
                 plan["match_bands"] = ref["sound"]["bands_db_rel"]  # cale l'equilibre du master sur la reference
+                if ref.get("element_balance_db") and plan.get("element_balance") is None:
+                    plan["element_balance"] = ref["element_balance_db"]  # memes proportions batterie/basse/musique
+                if ref.get("groove") and plan.get("groove") is None:
+                    plan["groove"] = ref["groove"]  # le 'feel' rythmique de la reference
                 st = (ref["sound"] or {}).get("stereo") or {}
                 if st.get("side_to_mid_db") is not None and plan.get("match_side_db") is None:
                     plan["match_side_db"] = st["side_to_mid_db"]

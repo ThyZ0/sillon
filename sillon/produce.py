@@ -507,8 +507,11 @@ def expand(bp):
                                             if t.get("role") == "melody" and t.get("auto") else []))
              for t in tracks_cfg}
 
-    def sw(step16):  # swing des 16e impaires
-        return step16 * 0.25 + (swing * 0.25 if step16 % 2 == 1 else 0)
+    groove = bp.get("groove") or []
+
+    def sw(step16):  # swing des 16e impaires + micro-timing de la reference (groove), en fraction de 16e
+        g = groove[step16 % 16] if len(groove) == 16 else 0.0
+        return step16 * 0.25 + (swing * 0.25 if step16 % 2 == 1 else 0) + g * 0.25
 
     for si, sec in enumerate(sections):
         nb = int(sec.get("bars", 4))
@@ -750,6 +753,8 @@ def render(bp, ev, total_bars):
         stems[inst] = buf * 10 ** (float(mixcfg.get(inst, 0)) / 20)
     if bp.get("auto_balance", True):
         auto_balance(stems, bp, mixcfg)
+    if bp.get("element_balance"):
+        element_balance(stems, bp, bp["element_balance"])
     # sidechain : les pistes tenues respirent avec le kick
     if bp.get("sidechain", True) and "kick" in ev:
         duck = np.ones(length)
@@ -860,6 +865,22 @@ def auto_balance(stems, bp, mixcfg):
         m = float(mixcfg.get(k, 0))
         g = float(np.clip(ref + BALANCE[role] + m - lv, -18, 18))
         stems[k] = stems[k] * 10 ** (g / 20)
+
+
+def element_balance(stems, bp, target):
+    """Reprend les proportions batterie / basse / musique de la reference (dB relatifs a la batterie)."""
+    bass = {t["name"] for t in bp.get("tracks", []) if t.get("role") == "bass"}
+    groups = {"drums": [k for k in stems if k in GM_DRUM], "bass": [k for k in stems if k in bass],
+              "music": [k for k in stems if k not in GM_DRUM and k not in bass and k != "texture"]}
+    lv = {g: _active_db(sum(stems[k] for k in ks)) if ks else None for g, ks in groups.items()}
+    if lv["drums"] is None:
+        return
+    for g in ("bass", "music"):
+        if lv.get(g) is None or target.get(g) is None:
+            continue
+        gain = float(np.clip((lv["drums"] + target[g] - target.get("drums", 0)) - lv[g], -12, 12))
+        for k in groups[g]:
+            stems[k] = stems[k] * 10 ** (gain / 20)
 
 
 def master(x, target_lufs, max_reduction_db=6.0):
