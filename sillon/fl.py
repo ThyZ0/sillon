@@ -155,24 +155,23 @@ class FL:
                       target={"track": track, "slot": slot, "channel": channel})
         return {"plugin": plug, "param": pname, "before": old_s or old, "after": new_s or new, "verified": ok}
 
+    def _sample(self, calls_for, grid):
+        """Mesure l'affichage pour chaque valeur de `grid` en UN SEUL aller-retour (balayage de quelques ms)."""
+        res = self.b.batch([c for v in grid for c in calls_for(v)])
+        return [(v, first_number(res[2 * k + 1][1]) if res[2 * k + 1][0] == "ok" else None) for k, v in enumerate(grid)]
+
     def _seek(self, calls_for, target):
-        """Recherche dichotomique de la valeur 0..1 dont l'affichage vaut `target`."""
-        lo_s = first_number(self.b.batch(calls_for(0.0))[1][1])
-        hi_s = first_number(self.b.batch(calls_for(1.0))[1][1])
-        if lo_s is None or hi_s is None:
+        """Valeur 0..1 dont l'affichage est le plus proche de `target` : grille grossiere puis fine, 2 lots seulement
+        (l'ancienne dichotomie faisait 18 allers-retours, audibles pendant la lecture)."""
+        def dist(x):
+            return abs(x - target) if x is not None and x not in (float("inf"), float("-inf")) else float("inf")
+        coarse = self._sample(calls_for, [i / 32 for i in range(33)])
+        if all(x is None for _, x in coarse):
             raise FLError("ce parametre n'affiche pas de valeur numerique : utilise `value` (0..1)")
-        rising = hi_s >= lo_s
-        lo, hi = 0.0, 1.0
-        for _ in range(18):
-            mid = (lo + hi) / 2
-            got = first_number(self.b.batch(calls_for(mid))[1][1])
-            if got is None:
-                break
-            if (got < target) == rising:
-                lo = mid
-            else:
-                hi = mid
-        return (lo + hi) / 2
+        best = min(coarse, key=lambda p: dist(p[1]))[0]
+        lo, hi = max(0.0, best - 1 / 32), min(1.0, best + 1 / 32)
+        fine = self._sample(calls_for, [lo + (hi - lo) * i / 32 for i in range(33)])
+        return min(fine + coarse, key=lambda p: dist(p[1]))[0]
 
     def set_track(self, track, volume_db=None, pan=None, mute=None, solo=None, name=None, stereo_sep=None, why=""):
         b = self.b
