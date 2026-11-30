@@ -807,10 +807,22 @@ class Engine:
               "`reference` = artiste/morceau dont imiter le traitement de voix.",
               {"vocal": S, "beat": S, "style": S, "reference": S, "bpm": N,
                "autotune": {"type": "object", "description": "{key: tonalite (sinon celle de l'instru), speed_ms: 10-20 = hard tune, 60 = franc, 120 = naturel}"},
-               "width": dict(N, description="doubles automatiques 0..1 (largeur de la voix)")}, ["vocal"])
-        def mix_vocal_file(vocal, beat=None, style="", reference=None, bpm=None, autotune=None, width=None):
+               "width": dict(N, description="doubles automatiques 0..1 (largeur de la voix)"),
+               "variants": {"type": "array", "items": {"type": "string"},
+                            "description": "plusieurs styles a comparer (ex: ['rap moderne', 'aerien', 'intime']) : un mix par style"}},
+              ["vocal"])
+        def mix_vocal_file(vocal, beat=None, style="", reference=None, bpm=None, autotune=None, width=None, variants=None):
             from . import vocal_render, vocal as vc, produce
             prof = reference_vocal_profile(reference) if reference else None
+            if variants:
+                out = []
+                for v in variants[:4]:
+                    st = vc.pick_style(v)
+                    r = vocal_render.mix_file(vocal, produce.OUT / "Mix voix" / ("variante " + st), st, beat, prof, bpm,
+                                              autotune=autotune, width=width)
+                    r["label"] = v
+                    out.append(r)
+                return {"variants": out}
             st = vc.pick_style(style)
             return vocal_render.mix_file(vocal, produce.OUT / "Mix voix", st, beat, prof, bpm, autotune=autotune, width=width)
 

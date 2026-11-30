@@ -133,12 +133,12 @@ function renderConv() {
         }
         if (b.name === "mix_vocal_file" && b.result && !b.error) {
           try {
-            const r = JSON.parse(b.result), i = r.info || {}, lv = i.level_variation_db || [];
-            extra = `<div class="prod"><div class="prod-t">Voix mixée</div>
+            const res = JSON.parse(b.result);
+            extra = (res.variants || [res]).map((r) => { const i = r.info || {}, lv = i.level_variation_db || []; return `<div class="prod"><div class="prod-t">Voix mixée${r.label ? " · " + esc(r.label) : ""}</div>
               <audio controls preload="none" src="/api/file?p=${encodeURIComponent(r.vocal_mixed)}"></audio>
               ${r.full_mix ? `<div>Avec l'instru</div><audio controls preload="none" src="/api/file?p=${encodeURIComponent(r.full_mix)}"></audio>` : ""}
               <div class="why">Régularité du niveau : ${esc(lv[0])} → ${esc(lv[1])} dB · compression ${esc(i.compression_db)} dB · de-esser ${esc(i.deesser_max_db)} dB${i.autotune && i.autotune.ecart_moyen_avant_cents !== undefined ? ` · justesse ${Math.round(i.autotune.ecart_moyen_avant_cents)} → ${Math.round(i.autotune.ecart_moyen_apres_cents)} cents` : ""}</div>
-              <div class="btns"><button class="btn" data-reveal="${esc(r.full_mix || r.vocal_mixed)}">Glisser dans FL</button></div></div>`;
+              <div class="btns"><button class="btn" data-reveal="${esc(r.full_mix || r.vocal_mixed)}">Glisser dans FL</button></div></div>`; }).join("");
           } catch { /* ignore */ }
         }
         if (b.name === "transcribe_reference" && b.result && !b.error) {
