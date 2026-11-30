@@ -422,6 +422,7 @@ class Engine:
                 try:
                     res = transcriber.transcribe(str(path), stems, start_bar, bars, name)
                     self.last_transcription = res
+                    self.last_stems = stems
                 except Exception as e:
                     res = None
                     fallback = str(e)[:200]
@@ -472,13 +473,40 @@ class Engine:
               "melodie relevees, batterie relevee, avec les instruments echantillonnes. Sort un WAV + MIDI. "
               "`chord_sound`/`lead_sound` optionnels (piano, epiano, pad, choir, bell, glock...).",
               {"chord_sound": S, "lead_sound": S, "name": S})
-        def render_transcription(chord_sound="piano", lead_sound="bell", name=None):
-            from . import transcriber, produce
+        def render_transcription(chord_sound=None, lead_sound=None, name=None):
+            from . import transcriber, produce, timbre, reference as ref_
             tr = getattr(self, "last_transcription", None)
             if not tr:
                 return {"error": "aucun releve v2 en memoire : lance transcribe_reference d'abord"}
-            r = produce.produce(transcriber.plan_from(tr, name, None, chord_sound, lead_sound))
-            return {k: r[k] for k in ("wav", "midi", "folder", "duration_s", "samples_used")}
+            stems = getattr(self, "last_stems", None) or {}
+            choice, kit = {}, None
+            if stems:  # reconnaissance de timbre : les sons qui ressemblent le plus a l'original
+                self.activity = {"tool": "render_transcription", "label": "Reconnaissance des instruments de l'original", "args": {}}
+                self.emit("activity", self.activity)
+                load = lambda k: audio.load(stems[k])[0] if k in stems else None
+                t0, bpm = tr.get("t0_seconds", 0.0), tr["bpm"]
+                if not lead_sound and tr.get("melody_source") in stems:
+                    lead_sound, choice["melodie"] = timbre.best_sound(timbre.MELODIC, tr["melody_notes"], bpm, load(tr["melody_source"]), t0)
+                if not chord_sound:  # la piste harmonique qui joue vraiment sur ce passage
+                    def energy(k):
+                        x_ = load(k)
+                        if x_ is None:
+                            return 0.0
+                        seg_ = x_[int(t0 * 44100): int((t0 + 12) * 44100)]
+                        return float(np.sqrt(np.mean(seg_ ** 2))) if len(seg_) else 0.0
+                    src = max([k for k in ("piano", "guitar", "other") if k in stems], key=energy)
+                    chord_sound, choice["accords"] = timbre.best_sound(timbre.CHORD_SOUNDS, tr["all_notes_instruments"], bpm, load(src), t0)
+                bass_sound, choice["basse"] = timbre.best_sound(timbre.BASS_SOUNDS, tr["bass_notes"], bpm, load("bass"), t0)                     if "bass" in stems else ("808", [])
+                kit, choice["batterie"] = timbre.match_kit(load("drums"), tr.get("hit_times", {}))
+            plan = transcriber.plan_from(tr, name, kit or None, chord_sound or "piano", lead_sound or "bell")
+            if stems and bass_sound:
+                for t in plan["tracks"]:
+                    if t["name"] == "808":
+                        t["sound"] = bass_sound
+            r = produce.produce(plan)
+            out = {k: r[k] for k in ("wav", "midi", "folder", "duration_s", "samples_used")}
+            out["timbre_matching"] = choice
+            return out
 
         @tool("separate_stems", "control", "Separation de pistes",
               "Separe un morceau (fichier, lien ou 'artiste titre') en 4 pistes : voix, batterie, basse, instruments "

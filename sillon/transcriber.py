@@ -292,7 +292,13 @@ def transcribe(path, stems, start_bar=None, bars=8, title=None, bpm_hint=None):
             med = float(np.median(vals))
             rows.append("".join("x" if v > 0.45 * m and v > med * 1.8 and v > 0.15 else "." for v in vals))
         drums[name] = rows
+    hit_times = {}
+    for name, rows in drums.items():
+        role = "hat" if name == "hats" else name
+        hit_times[role] = [float(grid[s0 + bb * 16 + k]) for bb, r in enumerate(rows) for k, c in enumerate(r)
+                           if c == "x" and s0 + bb * 16 + k < len(grid)]
     return {"title": title, "bpm": round(float(bpm), 2), "key": key, "start_bar": start_bar, "bars": bars,
+            "t0_seconds": float(grid[s0]) if s0 < len(grid) else 0.0, "hit_times": hit_times,
             "separated": True, "note_engine": "v2 : librosa (temps reels) + Basic Pitch par piste + nettoyage",
             "melody_source": mel_src, "bass_notes": bass_notes, "melody_notes": melody,
             "chords_per_half_bar": chords, "drums_per_bar": drums,

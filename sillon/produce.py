@@ -104,9 +104,12 @@ def sample_index():
 
 def _role_ok(p, role):
     low, stem = str(p).lower(), p.stem.lower()
+    if "\\vocals\\" in low or "\\speech\\" in low or re.search(r"(^|[ _])voc[ _]", stem):
+        return False  # jamais un sample de voix pour un element de batterie
     in_dir = any(("\\%s\\" % d.lower()) in low for d in ROLE_DIRS.get(role, [role]))
-    named = role in stem or (role == "hat" and re.search(r"\bch\b|hihat|hi hat|hat", stem)) or \
-        (role == "openhat" and re.search(r"\boh\b|open", stem))
+    word = lambda w: re.search(r"(^|[^a-z])%s([^a-z]|$)" % w, stem)  # mot entier : "ThinkThatWasCool" n'est pas un hat
+    named = bool(word(role)) or (role == "hat" and re.search(r"(^|[^a-z])(ch|hh|hihat|hi hat|hat|hats|closed)([^a-z]|$)", stem)) \
+        or (role == "openhat" and re.search(r"(^|[^a-z])(oh|open)([^a-z]|$)", stem))
     if not (in_dir or named):
         return False
     if role == "openhat":
