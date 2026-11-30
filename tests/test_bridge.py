@@ -91,3 +91,17 @@ def test_unicode_name_survives(env):
     # les accents passent en ascii() echappe, aller-retour sans perte
     assert bridge.call("sillon", "ping")
     assert bridge.batch([("mixer", "getTrackName", ["é"])])[0][0] == "err"
+
+
+def test_keeper_framing():
+    from sillon.portkeeper import frame, read_frames
+
+    class Sock:
+        def __init__(self, data):
+            self.chunks = [data[i:i + 5] for i in range(0, len(data), 5)] + [b""]
+
+        def recv(self, n):
+            return self.chunks.pop(0)
+
+    msgs = [b"\xf0\x7d\x53\x4c\x02" + bytes(range(40)) + b"\xf7", b"\xf0\xf7"]
+    assert list(read_frames(Sock(b"".join(frame(m) for m in msgs)))) == msgs

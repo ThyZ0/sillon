@@ -35,8 +35,9 @@ class App:
         self.bridge = Bridge()
         self.port_error = None
         try:
-            from .midiport import VirtualPort
-            self.port = VirtualPort(PORT_NAME, self.bridge.feed)
+            # le port MIDI vit dans un processus gardien : redemarrer l'app ne coupe pas FL
+            from .portkeeper import KeeperClient
+            self.port = KeeperClient(self.bridge.feed)
             self.bridge.send = self.port.send
         except OSError as e:
             self.port, self.port_error = None, str(e)
