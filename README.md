@@ -40,6 +40,10 @@ Toute l'intelligence est côté application (testable sans FL : `python -m pytes
 
 ## Ce qui marche / ce qui ne marche pas (limites réelles de FL)
 
+> État au 2026-11-30 : la chaîne interface → Claude → MCP → moteur est testée en réel. Le dialogue avec FL est
+> testé **contre un simulateur** (le vrai script FL face à de faux modules) ; le premier test sur FL 21.2.3 réel
+> reste à faire. « OK » ci-dessous = disponible dans l'API officielle et validé sur simulateur.
+
 | Capacité | État |
 |---|---|
 | Lire mixer, plugins par slot, paramètres (valeur + affichage), routing, channels, patterns, tempo | OK via API |

@@ -36,16 +36,21 @@ def OnSysEx(event):
         return
     event.handled = True
     msg_id = data[5] * 128 + data[6]
-    idx = data[7] * 128 + data[8]
-    total = data[9] * 128 + data[10]
-    part = data[11:-1].decode("ascii")
-    parts = pending.setdefault(msg_id, {})
-    parts[idx] = part
-    if len(parts) < total:
-        return
-    text = "".join(parts[i] for i in range(total))
-    del pending[msg_id]
-    send(msg_id, ascii(run(text)))
+    try:
+        idx = data[7] * 128 + data[8]
+        total = data[9] * 128 + data[10]
+        parts = pending.setdefault(msg_id, {})
+        parts[idx] = data[11:-1].decode("ascii")
+        if len(parts) < total:
+            return
+        text = "".join(parts[i] for i in range(total))
+        del pending[msg_id]
+        reply = run(text)
+    except Exception as e:
+        pending.pop(msg_id, None)
+        print("Sillon Bridge erreur : " + type(e).__name__ + ": " + str(e))
+        reply = {"error": "script FL : " + type(e).__name__ + ": " + str(e)}
+    send(msg_id, ascii(reply))
 
 
 def run(text):
@@ -68,7 +73,13 @@ def run(text):
 
 def builtin(fn, args):
     if fn == "ping":
-        return {"api": general.getVersion(), "fl": ui.getVersion(4), "title": ui.getProgTitle()}
+        out = {"api": general.getVersion(), "fl": None, "title": ""}
+        try:
+            out["fl"] = ui.getVersion(4)
+            out["title"] = ui.getProgTitle()
+        except Exception:
+            pass
+        return out
     if fn == "undo_point":
         general.saveUndo(args[0], 0)
         return True
