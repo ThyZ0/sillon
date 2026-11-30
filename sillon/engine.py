@@ -488,6 +488,82 @@ class Engine:
                 raise ValueError("indique source (fichier) ou track (piste mixer)")
             return audio.analyze_vocal(x, sr)
 
+        def vocal_measure(track, seconds, dry):
+            """Ecoute la voix isolee ; dry=True coupe temporairement ses effets pour mesurer la prise brute."""
+            b = self.bridge
+            was_on = b.call("mixer", "isTrackSlotsEnabled", track)
+            try:
+                if dry and was_on:
+                    b.call("mixer", "enableTrackSlots", track, False)
+                res = T["listen"]["fn"](seconds=seconds, track=track)
+            finally:
+                if dry and was_on:
+                    b.call("mixer", "enableTrackSlots", track, True)
+            return res
+
+        def vocal_plan(track, style, seconds):
+            from . import vocal
+            chain = {s: n for s, n in ((s, self.bridge.values([("plugins", "getPluginName", [track, s])])[0])
+                                       for s in range(SLOTS)) if n}
+            dry = vocal_measure(track, seconds, True)
+            if dry.get("silence"):
+                raise ValueError("voix muette pendant l'ecoute : choisis une position ou la voix chante (`position`)")
+            st = vocal.pick_style(style)
+            p = vocal.plan(dry, st, chain)
+            # parametres reperes par leur sens (FR/EN) sur les vrais plugins
+            maps = {}
+            for step in p["steps"]:
+                if "key" in step:
+                    if step["slot"] not in maps:
+                        maps[step["slot"]] = self.fl.plugin_params(track, step["slot"], limit=500)["params"]
+                    step["param"] = vocal.find_param(maps[step["slot"]], step["key"], step.get("unit"))
+            p["unresolved"] = [s["what"] for s in p["steps"] if s.get("param") is None]
+            p["steps"] = [s for s in p["steps"] if s.get("param") is not None]
+            p["chain"] = chain
+            p["dry_measure"] = {k: dry.get(k) for k in ("lufs_integrated", "crest_factor_db", "bands_db_rel",
+                                                         "resonances_hz", "sibilance", "noise_floor_dbfs")}
+            return p, dry
+
+        @tool("plan_vocal_mix", "control", "Plan de mix vocal",
+              "SIMULATION : ecoute la voix SECHE (effets coupes le temps de l'ecoute, puis remis), mesure ses defauts "
+              "(grave, boue, resonances, sibilances, dynamique, presence, air) et calcule un plan de reglages precis "
+              "sur SA chaine existante selon le style (rap moderne, aerien, intime, sombre, agressif, lofi). "
+              "Ne modifie rien. Montre le plan a l'utilisateur.",
+              {"track": I, "style": S, "seconds": N, "position": N}, ["track"])
+        def plan_vocal_mix(track, style="", seconds=10, position=None):
+            if position is not None:
+                self.bridge.call("transport", "setSongPos", float(position))
+            p, _ = vocal_plan(track, style, seconds)
+            return p
+
+        @tool("mix_vocal", "write", "Mix vocal",
+              "Mix vocal guide par la mesure : snapshot de la chaine, ecoute de la voix seche, plan calcule (EQ, "
+              "compression, reverb) applique sur les plugins existants avec verification, puis RE-ECOUTE et preuve "
+              "avant/apres (ecart a la cible tonale, sibilances, dynamique). Annulable en un clic.",
+              {"track": I, "style": S, "seconds": N, "position": N, **WHY}, ["track"])
+        def mix_vocal(track, style="", seconds=10, position=None, why=""):
+            from . import vocal
+            T["snapshot_track"]["fn"](track=track, name="avant mix vocal piste %d %s" % (track, time.strftime("%H%M%S")))
+            if position is not None:
+                self.bridge.call("transport", "setSongPos", float(position))
+            p, dry = vocal_plan(track, style, seconds)
+            applied = []
+            for s in p["steps"]:
+                try:
+                    r = self.fl.set_param(value=s.get("value"), target=s.get("target") if "value" not in s else None,
+                                          param=s["param"], track=track, slot=s["slot"], why="%s : %s" % (s["what"], s["why"]))
+                    applied.append({"what": s["what"], "before": r["before"], "after": r["after"], "why": s["why"]})
+                except FLError as e:
+                    applied.append({"what": s["what"], "error": str(e)})
+            if position is not None:
+                self.bridge.call("transport", "setSongPos", float(position))
+            wet_before = None
+            after = vocal_measure(track, seconds, False)
+            res = {"style": p["style"], "applied": applied, "missing_plugins": p["missing_plugins"],
+                   "unresolved": p["unresolved"], "verdict": vocal.verdict(dry, after, p["style"]),
+                   "note": "Snapshot pris avant : `undo` annule tout le mix vocal."}
+            return res
+
         @tool("match_eq", "read", "EQ de correspondance",
               "Calcule les corrections d'EQ (frequence, gain, type) pour rapprocher l'equilibre spectral d'une "
               "source de celui d'une reference. source/reference = chemin audio, ou 'last_listen' (derniere ecoute) "

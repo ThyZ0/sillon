@@ -291,7 +291,10 @@ function connect() {
   });
   es.addEventListener("delta", (e) => { const d = JSON.parse(e.data); if (d.conv === convId) { live += d.text; const t = $(".typing"); if (t) { t.innerHTML = md(live); $("#messages").scrollTop = $("#messages").scrollHeight; } } });
   es.addEventListener("done", () => api("/api/state").then((s) => { S = Object.assign(S, s); renderState(); }));
-  es.onerror = () => { S.connected = false; $("#connText").textContent = "Sillon déconnecté…"; };
+  let lost = false;
+  es.onerror = () => { lost = true; S.connected = false; $("#connText").textContent = "Moteur Sillon en redémarrage… reconnexion"; };
+  // apres un redemarrage du moteur : on recharge la conversation en cours, sans rien perdre a l'ecran
+  es.onopen = () => { if (lost) { lost = false; if (convId) loadConv(convId).catch(() => {}); } };
 }
 
 loadConv(convId).catch(() => {}).finally(connect);

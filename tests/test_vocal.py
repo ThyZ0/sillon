@@ -1,0 +1,66 @@
+import numpy as np
+from scipy import signal
+
+from sillon import audio, vocal
+
+SR = 44100
+
+
+def fake_voice(boxy=True, sibilant=True, secs=6):
+    """Voix synthetique : fondamentale variable + harmoniques, avec boue a 300 Hz et S sifflants."""
+    rng = np.random.default_rng(1)
+    t = np.arange(SR * secs) / SR
+    f0 = 180 + 30 * np.sin(2 * np.pi * 0.7 * t)
+    ph = 2 * np.pi * np.cumsum(f0) / SR
+    v = sum(np.sin(k * ph) / k for k in range(1, 25)) * (0.5 + 0.5 * (np.sin(2 * np.pi * 2 * t) > 0))
+    if boxy:
+        v += 3 * signal.sosfilt(signal.butter(2, [250, 380], "bandpass", fs=SR, output="sos"), v)
+    if sibilant:
+        hiss = signal.sosfilt(signal.butter(4, [5500, 9000], "bandpass", fs=SR, output="sos"), rng.normal(0, 1, len(t)))
+        v += hiss * ((t % 1.0) > 0.85) * 1.5
+    v = v / np.abs(v).max() * 0.5
+    return np.stack([v, v], 1)
+
+
+def test_style_detection():
+    assert vocal.pick_style("une voix aérienne et mélancolique") == "aerien"
+    assert vocal.pick_style("rap moderne bien devant") == "rap moderne"
+    assert vocal.pick_style("effet téléphone") == "lofi"
+    assert vocal.pick_style("") == "rap moderne"
+
+
+def test_plan_targets_measured_problems():
+    meas = audio.analyze(fake_voice(), SR)
+    chain = {0: "Auto-Tune Pro", 1: "Fruity parametric EQ 2", 2: "Fruity Compressor", 7: "Fruity Reeverb 2"}
+    p = vocal.plan(meas, "rap moderne", chain)
+    whats = {s["what"]: s for s in p["steps"]}
+    assert "EQ bande 1 frequence" in whats                                       # passe-haut toujours
+    assert whats.get("EQ bande 2 niveau", {}).get("target", 0) < 0               # boue mesuree -> coupee
+    assert whats.get("EQ bande 6 niveau", {}).get("target", 0) < 0               # sibilances -> adoucies
+    assert all(s["slot"] in (1, 2, 7) for s in p["steps"]) and not p["missing_plugins"]
+    assert all(s["why"] for s in p["steps"])                                     # chaque reglage a une cause
+
+
+def test_clean_voice_gets_few_moves():
+    meas = audio.analyze(fake_voice(boxy=False, sibilant=False), SR)
+    p = vocal.plan(meas, "intime", {1: "Fruity parametric EQ 2"})
+    assert not any(s["what"] == "EQ bande 6 niveau" for s in p["steps"])         # pas de de-essing inutile
+    assert "Fruity Compressor" in p["missing_plugins"]
+
+
+def test_param_resolution_fr_en():
+    fr = [{"index": 0, "name": "Seuil", "display": "-12.0dB"}, {"index": 1, "name": "Ratio", "display": "4.0:1"},
+          {"index": 3, "name": "Attaque", "display": "10ms"}, {"index": 4, "name": "Relâchement", "display": "80ms"}]
+    en = [{"index": 5, "name": "Threshold", "display": "-12dB"}, {"index": 6, "name": "Release", "display": "100 ms"}]
+    assert vocal.find_param(fr, "comp_threshold", "db") == 0
+    assert vocal.find_param(fr, "comp_release", "ms") == 4
+    assert vocal.find_param(en, "comp_threshold") == 5 and vocal.find_param(en, "comp_release") == 6
+    assert vocal.find_param(fr, "rev_decay") is None
+
+
+def test_verdict_detects_improvement():
+    st = "rap moderne"
+    before = audio.analyze(fake_voice(), SR)
+    after = audio.analyze(fake_voice(boxy=False, sibilant=False), SR)
+    v = vocal.verdict(before, after, st)
+    assert v["sibilance"][1] <= v["sibilance"][0]
