@@ -173,3 +173,94 @@ def verdict(before, after, style):
     return {"tonal_error_db": [round(e0, 1), round(e1, 1)], "improved": e1 < e0,
             "sibilance": [s0, s1], "crest_factor_db": [before.get("crest_factor_db"), after.get("crest_factor_db")],
             "per_band_error_after": d1}
+
+
+# ---------------------------------------------------------------- profil d'une voix de reference
+def reverb_estimate(x, sr):
+    """Reverb d'une voix : apres chaque fin de phrase (chute brutale du niveau), combien de son traine et combien de
+    temps. -> (niveau de la traine en dB sous la phrase, duree de decroissance approx. en s)."""
+    m = x.mean(1) if x.ndim > 1 else x
+    fr = int(0.02 * sr)
+    n = len(m) // fr
+    if n < 50:
+        return None, None
+    lv = 10 * np.log10((m[: n * fr].reshape(n, fr) ** 2).mean(1) + 1e-12)
+    loud = np.percentile(lv, 80)
+    tails, decays = [], []
+    for i in range(5, n - 25):
+        if lv[i - 1] > loud - 6 and lv[i + 2] < lv[i - 1] - 12:  # fin de phrase nette
+            seg = lv[i + 2: i + 25]                               # ~460 ms apres
+            tails.append(float(np.mean(seg[:5]) - lv[i - 1]))
+            below = np.where(seg < lv[i - 1] - 40)[0]
+            decays.append(((below[0] if len(below) else len(seg)) + 2) * 0.02)
+    if len(tails) < 3:
+        return None, None
+    return round(float(np.median(tails)), 1), round(float(np.median(decays)), 2)
+
+
+def reference_profile(meas, x, sr):
+    """Profil cible tire d'une vraie voix de reference (separee d'un morceau)."""
+    tail, decay = reverb_estimate(x, sr)
+    return {"bands": meas.get("bands_db_rel", {}), "crest_factor_db": meas.get("crest_factor_db"),
+            "sibilance": (meas.get("sibilance") or {}).get("sibilant_frames_ratio"),
+            "reverb_tail_db": tail, "reverb_decay_s": decay}
+
+
+def plan_to_reference(meas, profile, chain, dry_reverb=(None, None)):
+    """Comme plan(), mais la cible est la voix de reference mesuree (et non un profil de style generique)."""
+    base = plan(meas, "intime", chain)  # squelette (passe-haut, resonances fixes, sibilances) sans couleur de style
+    steps = [s for s in base["steps"] if s["what"].startswith(("EQ bande 1", "EQ bande 3", "EQ bande 4", "EQ bande 6"))]
+    keys = [k for k in profile["bands"] if k in meas.get("bands_db_rel", {}) and k != "sub"]
+    off = np.mean([meas["bands_db_rel"][k] - profile["bands"][k] for k in keys]) if keys else 0
+    dev = {k: round(float(profile["bands"][k] - (meas["bands_db_rel"][k] - off)), 1) for k in keys}
+    eq_slot = next((s for s, n in chain.items() if "parametric eq 2" in n.lower()), None)
+    if eq_slot is not None:
+        for band, idx, hz, width in (("bas-medium", 1, 300, 45), ("presence", 4, 4000, 40), ("air", 6, 12000, None)):
+            g = float(np.clip(dev.get(band, 0) * 0.7, -4, 4))
+            if abs(g) >= 1:
+                steps.append({"slot": eq_slot, "param": idx, "target": round(g, 1), "what": "EQ bande %d niveau" % (idx + 1),
+                              "why": "%s %+.1f dB pour rejoindre la voix de reference" % (band, dev[band])})
+                steps.append({"slot": eq_slot, "param": 7 + idx, "target": hz, "what": "EQ bande %d frequence" % (idx + 1),
+                              "why": "idem"})
+    comp_slot = next((s for s, n in chain.items() if n.lower() == "fruity compressor"), None)
+    if comp_slot is not None and profile.get("crest_factor_db") and meas.get("crest_factor_db"):
+        need = max(0.0, meas["crest_factor_db"] - profile["crest_factor_db"])  # dB de dynamique a enlever
+        ratio = 2.0 + min(4.0, need / 2)
+        steps += [{"slot": comp_slot, "key": "comp_threshold", "unit": "db",
+                   "target": round(meas.get("rms_dbfs", -20) + 6 - need * 1.3, 1), "what": "Compresseur seuil",
+                   "why": "voix %.1f dB de crete vs %.1f dB dans la reference : ~%.0f dB a resserrer"
+                          % (meas["crest_factor_db"], profile["crest_factor_db"], need)},
+                  {"slot": comp_slot, "key": "comp_ratio", "target": round(ratio, 1), "what": "Compresseur ratio",
+                   "why": "compression comparable a la reference"}]
+    rev_slot = next((s for s, n in chain.items() if "reeverb 2" in n.lower() or "luxeverb" in n.lower()), None)
+    if rev_slot is not None and profile.get("reverb_decay_s"):
+        wet = float(np.clip(0.1 + (profile["reverb_tail_db"] + 30) / 60, 0.05, 0.45)) if profile.get("reverb_tail_db") is not None else 0.25
+        steps += [{"slot": rev_slot, "key": "rev_decay", "unit": "s", "target": round(max(0.6, profile["reverb_decay_s"] * 2.5), 1),
+                   "what": "Reverb declin", "why": "traine mesuree sur la reference : %.2f s" % profile["reverb_decay_s"]},
+                  {"slot": rev_slot, "key": "rev_wet", "value": round(wet, 2), "what": "Reverb niveau",
+                   "why": "niveau de traine de la reference : %s dB sous la voix" % profile["reverb_tail_db"]}]
+    return {"style": "reference", "target_profile": profile, "deviation_db": dev, "steps": steps,
+            "missing_plugins": base["missing_plugins"]}
+
+
+# ---------------------------------------------------------------- plusieurs voix (lead, doubles, backs, adlibs)
+GROUP_RULES = {"lead": (0.0, [0.0]), "double": (-7.0, [-0.35, 0.35]), "back": (-10.0, [-0.6, 0.6]),
+               "adlib": (-9.0, [0.45, -0.45])}
+
+
+def group_plan(levels, roles):
+    """levels = {piste: LUFS mesure en solo}, roles = {piste: lead|double|back|adlib}.
+    -> [(piste, changement de volume dB, pan)] : niveaux relatifs et placement stereo d'un mix pro."""
+    leads = [t for t, r in roles.items() if r == "lead" and levels.get(t) is not None]
+    if not leads:
+        return []
+    ref = levels[leads[0]]
+    out, seen = [], {}
+    for t, r in roles.items():
+        if levels.get(t) is None or r not in GROUP_RULES:
+            continue
+        rel, pans = GROUP_RULES[r]
+        k = seen.get(r, 0)
+        seen[r] = k + 1
+        out.append((t, round(float(np.clip(ref + rel - levels[t], -15, 15)), 1), pans[k % len(pans)]))
+    return out

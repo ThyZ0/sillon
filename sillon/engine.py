@@ -684,7 +684,20 @@ class Engine:
                     b.call("mixer", "enableTrackSlots", track, True)
             return res
 
-        def vocal_plan(track, style, seconds):
+        def reference_vocal_profile(source):
+            """Profil de la voix d'un morceau de reference (separation, passage le plus chante)."""
+            from . import vocal, reference, separate as sep, produce
+            if not sep.available():
+                raise ValueError("separation indisponible : impossible d'isoler la voix de reference")
+            path = source if os.path.exists(source) else reference.fetch(source, self.data / "references")[0]
+            st = sep.separate(path, produce.OUT / "Pistes separees")
+            x, sr = audio.load(st["vocals"])
+            fr = sr * 20  # 20 s les plus chantees
+            best = max(range(0, max(1, len(x) - fr), sr * 5), key=lambda i: float(np.mean(x[i:i + fr] ** 2)))
+            seg = x[best:best + fr]
+            return vocal.reference_profile(audio.analyze(seg, sr), seg, sr)
+
+        def vocal_plan(track, style, seconds, reference_src=None):
             from . import vocal
             chain = {s: n for s, n in ((s, self.bridge.values([("plugins", "getPluginName", [track, s])])[0])
                                        for s in range(SLOTS)) if n}
@@ -701,7 +714,11 @@ class Engine:
                 dry["stable_resonances"] = audio.stable_resonances(xd, srd, sung_pcs={NOTES.index(n) for n in top})
             except Exception:
                 dry["stable_resonances"] = []
-            p = vocal.plan(dry, st, chain)
+            if reference_src:
+                prof = reference_vocal_profile(reference_src)
+                p = vocal.plan_to_reference(dry, prof, chain)
+            else:
+                p = vocal.plan(dry, st, chain)
             # parametres reperes par leur sens (FR/EN) sur les vrais plugins
             maps = {}
             for step in p["steps"]:
@@ -721,24 +738,26 @@ class Engine:
               "(grave, boue, resonances, sibilances, dynamique, presence, air) et calcule un plan de reglages precis "
               "sur SA chaine existante selon le style (rap moderne, aerien, intime, sombre, agressif, lofi). "
               "Ne modifie rien. Montre le plan a l'utilisateur.",
-              {"track": I, "style": S, "seconds": N, "position": N}, ["track"])
-        def plan_vocal_mix(track, style="", seconds=10, position=None):
+              {"track": I, "style": S, "seconds": N, "position": N,
+               "reference": dict(S, description="morceau/artiste dont il faut imiter le traitement de voix (Sillon isole sa voix et mesure son profil)")},
+              ["track"])
+        def plan_vocal_mix(track, style="", seconds=10, position=None, reference=None):
             if position is not None:
                 self.bridge.call("transport", "setSongPos", float(position))
-            p, _ = vocal_plan(track, style, seconds)
+            p, _ = vocal_plan(track, style, seconds, reference)
             return p
 
         @tool("mix_vocal", "write", "Mix vocal",
               "Mix vocal guide par la mesure : snapshot de la chaine, ecoute de la voix seche, plan calcule (EQ, "
               "compression, reverb) applique sur les plugins existants avec verification, puis RE-ECOUTE et preuve "
               "avant/apres (ecart a la cible tonale, sibilances, dynamique). Annulable en un clic.",
-              {"track": I, "style": S, "seconds": N, "position": N, **WHY}, ["track"])
-        def mix_vocal(track, style="", seconds=10, position=None, why=""):
+              {"track": I, "style": S, "seconds": N, "position": N, "reference": S, **WHY}, ["track"])
+        def mix_vocal(track, style="", seconds=10, position=None, why="", reference=None):
             from . import vocal
             T["snapshot_track"]["fn"](track=track, name="avant mix vocal piste %d %s" % (track, time.strftime("%H%M%S")))
             if position is not None:
                 self.bridge.call("transport", "setSongPos", float(position))
-            p, dry = vocal_plan(track, style, seconds)
+            p, dry = vocal_plan(track, style, seconds, reference)
             applied = []
             for s in p["steps"]:
                 try:
@@ -775,10 +794,30 @@ class Engine:
             except FLError as e:
                 placement = {"error": str(e)}
             res = {"style": p["style"], "applied": applied, "missing_plugins": p["missing_plugins"],
-                   "unresolved": p["unresolved"], "verdict": vocal.verdict(dry, after, p["style"]),
+                   "unresolved": p["unresolved"],
+                   "verdict": vocal.verdict(dry, after, p["style"] if p["style"] in vocal.STYLES else "intime"),
                    "placement_in_beat": placement,
                    "note": "Snapshot pris avant : `undo` annule tout le mix vocal."}
             return res
+
+        @tool("balance_vocals", "write", "Equilibre des voix",
+              "Equilibre TOUTES les voix : chaque piste est ecoutee en solo, puis placee selon son role (lead = reference, "
+              "doubles -7 dB ecartes a +-35 %, backs -10 dB a +-60 %, adlibs -9 dB alternes a +-45 %). "
+              "roles = {piste mixer: lead|double|back|adlib}.", {"roles": {"type": "object"}, "seconds": N, **WHY}, ["roles"])
+        def balance_vocals(roles, seconds=6, why=""):
+            from . import vocal
+            roles = {int(k): v for k, v in roles.items()}
+            levels = {}
+            for t in roles:
+                r = T["listen"]["fn"](seconds=seconds, track=t)
+                levels[t] = None if r.get("silence") else r.get("lufs_integrated")
+            changes = []
+            for t, delta, pan in vocal.group_plan(levels, roles):
+                cur = self.bridge.call("mixer", "getTrackVolume", t, 1)
+                r = self.fl.set_track(t, volume_db=cur + delta if abs(delta) >= 0.5 else None, pan=pan,
+                                      why="%s : %+.1f dB, pan %+.0f %%" % (roles[t], delta, pan * 100))
+                changes.append({"track": t, "role": roles[t], "measured_lufs": levels[t], "changes": r["changes"]})
+            return {"levels": levels, "changes": changes}
 
         @tool("match_eq", "read", "EQ de correspondance",
               "Calcule les corrections d'EQ (frequence, gain, type) pour rapprocher l'equilibre spectral d'une "

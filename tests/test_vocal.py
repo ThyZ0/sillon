@@ -77,3 +77,21 @@ def test_param_resolution_real_fl21_french_names():
          ("Niveau de dry", "100%"), ("Niveau des premières réflexions", "102%"), ("Niveau de wet", "69%")])]
     assert [vocal.find_param(comp, k, u) for k, u in (("comp_threshold", "db"), ("comp_ratio", None), ("comp_attack", "ms"), ("comp_release", "ms"))] == [0, 1, 3, 4]
     assert [vocal.find_param(rev, k, u) for k, u in (("rev_lowcut", "hz"), ("rev_predelay", "ms"), ("rev_decay", "s"), ("rev_wet", None), ("rev_highcut", "hz"))] == [0, 2, 5, 12, 1]
+
+
+def test_group_plan_levels_and_pans():
+    out = dict((t, (d, p)) for t, d, p in vocal.group_plan(
+        {"lead": -14, "dbl": -12, "ad1": -11, "ad2": -16}, {"lead": "lead", "dbl": "double", "ad1": "adlib", "ad2": "adlib"}))
+    assert out["lead"] == (0.0, 0.0)
+    assert out["dbl"][0] == -9.0 and abs(out["dbl"][1]) > 0           # double : 7 dB sous la lead, ecarte
+    assert out["ad1"][1] == -out["ad2"][1]                              # adlibs alternes gauche/droite
+
+
+def test_reverb_estimate_detects_tail():
+    sr = 44100
+    t = np.arange(sr * 8) / sr
+    dry = np.sin(2 * np.pi * 220 * t) * ((t % 1.0) < 0.6)              # phrases coupees net
+    wet = signal.lfilter([1], [1, -0.9995], dry) * 0.02                # traine de reverb
+    tail_dry, _ = vocal.reverb_estimate(dry, sr)
+    tail_wet, _ = vocal.reverb_estimate(dry + wet, sr)
+    assert tail_dry is None or tail_wet > tail_dry + 10
