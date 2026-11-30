@@ -121,7 +121,7 @@ function renderConv() {
             const r = JSON.parse(b.result);
             extra = `<div class="prod"><div class="prod-t">${esc((b.input.plan || {}).name || "Prod")} · ${esc(r.duration_s)} s · ${esc((r.sections || []).join(" › "))}</div>
               <audio controls preload="none" src="/api/file?p=${encodeURIComponent(r.preview)}"></audio>
-              <div class="btns"><button class="btn alt" data-open="${esc(r.folder)}">Ouvrir le dossier (MIDI + stems)</button></div></div>`;
+              <div class="btns"><button class="btn" data-reveal="${esc(r.wav || r.preview)}">WAV à glisser dans FL</button><button class="btn alt" data-open="${esc(r.folder)}">Dossier (MIDI + stems)</button></div></div>`;
           } catch { /* resultat tronque : pas de lecteur */ }
         }
         if (b.name === "create_variations" && b.result && !b.error) {
@@ -145,6 +145,7 @@ function renderConv() {
     }).join("");
   }
   el.querySelectorAll("[data-open]").forEach((b) => b.onclick = () => api("/api/open", { path: b.dataset.open }));
+  el.querySelectorAll("[data-reveal]").forEach((b) => b.onclick = () => api("/api/reveal", { path: b.dataset.reveal }));
   if (atBottom) el.scrollTop = el.scrollHeight;
   $("#send").hidden = !!(conv && conv.busy);
   $("#stop").hidden = !(conv && conv.busy);

@@ -630,12 +630,15 @@ def produce(bp):
     ev, markers, bars = expand(bp)
     mix, stems, used = render(bp, ev, bars)
     sf.write(str(folder / "preview.wav"), mix.astype(np.float32), SR)
+    # le morceau complet en WAV 24 bits, nomme comme la prod : a glisser directement dans la playlist FL
+    sf.write(str(folder / (name + ".wav")), mix, SR, subtype="PCM_24")
     for k, v in stems.items():
         peak = np.abs(v).max()
         sf.write(str(folder / "stems" / ("%s.wav" % k)), (v / max(peak, 1.0)).astype(np.float32), SR)
     write_midi(bp, ev, markers, folder / (name + ".mid"))
     (folder / "plan.json").write_text(json.dumps(bp, ensure_ascii=False, indent=1), "utf-8")
-    return {"folder": str(folder), "preview": str(folder / "preview.wav"), "midi": str(folder / (name + ".mid")),
+    return {"folder": str(folder), "preview": str(folder / "preview.wav"), "wav": str(folder / (name + ".wav")),
+            "midi": str(folder / (name + ".mid")),
             "stems": sorted(str(p) for p in (folder / "stems").glob("*.wav")), "bars": bars,
             "duration_s": round(bars * 4 * 60 / float(bp.get("bpm", 140)), 1),
             "sections": [m[1] for m in markers], "samples_used": used,

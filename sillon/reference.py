@@ -28,6 +28,8 @@ def fetch(url, folder: pathlib.Path):
     if out.exists():
         return out, None
     from .produce import ffmpeg
+    if not url.startswith(("http://", "https://", "ytsearch")):
+        url = "ytsearch1:%s instrumental" % url  # "dans le style de X" : Sillon cherche lui-meme
     cmd = [sys.executable, "-m", "yt_dlp", "-x", "--audio-format", "wav", "--no-playlist", "--max-filesize", "80M",
            "--ffmpeg-location", ffmpeg(),
            "--print", "after_move:title", "-o", str(folder / (key + ".%(ext)s")), url]

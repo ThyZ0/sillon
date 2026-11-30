@@ -210,6 +210,13 @@ def make_handler(app: App):
                     if OUT.resolve() != f and OUT.resolve() not in f.parents:
                         return self._json({"error": "refuse"}, 403)
                     os.startfile(str(f))
+                elif p == "/api/reveal":  # Explorateur avec le fichier selectionne (pour le glisser dans FL)
+                    import subprocess
+                    from .produce import OUT
+                    f = pathlib.Path(b["path"]).resolve()
+                    if OUT.resolve() not in f.parents or not f.is_file():
+                        return self._json({"error": "refuse"}, 403)
+                    subprocess.Popen(["explorer", "/select,", str(f)])
                 elif p == "/api/tool":  # boutons de l'interface (ex: rafraichir le projet)
                     return self._json(e.call(b["name"], b.get("args")))
                 else:

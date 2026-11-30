@@ -379,14 +379,15 @@ class Engine:
               "Analyse le STYLE d'une prod : lien (YouTube, SoundCloud...) ou fichier audio. Renvoie tempo (+ double/"
               "moitie), tonalite, progression d'accords, grille de batterie sur 1 mesure, swing, structure (sections "
               "par energie), sub/808, sonie et equilibre spectral. Sert a composer DANS LE STYLE, pas a copier.",
-              {"source": dict(S, description="URL ou chemin de fichier audio")}, ["source"])
+              {"source": dict(S, description="URL, chemin de fichier audio, OU simple texte (artiste + titre, ou style) : "
+                                                 "Sillon cherche alors lui-meme un morceau correspondant")}, ["source"])
         def analyze_reference(source):
             from . import reference
             title = None
-            if source.startswith("http"):
-                path, title = reference.fetch(source, self.data / "references")
-            else:
+            if os.path.exists(source):
                 path = source
+            else:  # lien, ou simple description ("PNL Au DD", "drill UK sombre") : recherche automatique
+                path, title = reference.fetch(source, self.data / "references")
             res = reference.analyze_style(str(path), title or pathlib.Path(str(path)).name)
             res["audio_file"] = str(path)
             self.last_reference = res
