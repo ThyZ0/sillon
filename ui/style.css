@@ -77,6 +77,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .prod-t { font-weight: 600; font-size: 12.5px; }
 .prod audio { width: 100%; height: 32px; }
 .prod .btns { display: flex; gap: 6px; }
+.doc { border-left: 3px solid var(--muted); padding: 3px 8px; font-size: 12px; }
+.doc.p1 { border-color: var(--bad); } .doc.p2 { border-color: var(--warn); } .doc.p3 { border-color: var(--blue); }
+.doc .why { color: var(--muted); }
 .typing { color: var(--muted); }
 .typing::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0 } }

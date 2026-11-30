@@ -6,6 +6,8 @@ import threading
 import time
 import traceback
 
+import numpy as np
+
 from . import audio, pianoroll
 from .bridge import Bridge, FLError
 from .fl import FL, SLOTS, where
@@ -208,6 +210,7 @@ class Engine:
             label = "piste %s" % track if track is not None else "master"
             res = audio.analyze(box["x"], box["sr"], "%s via %s" % (label, box["dev"]))
             res["fl_meters"] = meters
+            self.last_listen = res
             np_path = self.data / "captures" / ("last_%s.wav" % (track if track is not None else "master"))
             try:
                 import soundfile as sf
@@ -389,6 +392,100 @@ class Engine:
             self.emit("analysis", ana)
             self.emit("production", res)
             return res
+
+        @tool("mix_doctor", "control", "Mix Doctor",
+              "Diagnostic complet du mix : lit le projet, mesure toutes les pistes pendant la lecture, ecoute le "
+              "master, puis ECOUTE CHAQUE PISTE ISOLEE (solo temporaire, restaure) pour calculer les conflits de "
+              "frequences entre pistes (masquage). Renvoie une liste hierarchisee probleme / preuve / action. "
+              "Duree ~ seconds x (2 + nb pistes / 2).", {"seconds": N, "position": N, "max_tracks": I})
+        def mix_doctor(seconds=6, position=None, max_tracks=10):
+            from . import doctor
+            seconds = max(2.0, min(float(seconds), 20.0))
+            ov = self.fl.overview()
+            names = {t["index"]: t["name"] for t in ov["mixer_tracks"]}
+            cands = [t["index"] for t in ov["mixer_tracks"] if t["index"] != 0 and not t["muted"]]
+            b = self.bridge
+            was_playing, old_pos = b.call("transport", "isPlaying"), b.call("transport", "getSongPos")
+            profiles, solo_now = {}, None
+            try:
+                if position is not None:
+                    b.call("transport", "setSongPos", float(position))
+                if not was_playing:
+                    b.call("transport", "start")
+                box = {}
+                th = threading.Thread(target=lambda: box.update(zip(("x", "sr", "dev"), audio.capture(seconds))))
+                th.start()
+                meters = self.fl.meters(cands + [0], seconds * 0.9)
+                th.join()
+                master = audio.analyze(box["x"], box["sr"], "master")
+                active = [t for t in cands if meters[t]["peak_db"] > -50][:int(max_tracks)]
+                for t in active:
+                    if b.call("mixer", "isTrackSolo", t):
+                        continue
+                    self.activity = {"tool": "mix_doctor", "label": "Mix Doctor : ecoute de %s" % names[t], "args": {}}
+                    self.emit("activity", self.activity)
+                    b.call("mixer", "soloTrack", t, 1)
+                    solo_now = t
+                    x, sr, _ = audio.capture(max(1.5, seconds / 2))
+                    b.call("mixer", "soloTrack", t, 0)
+                    solo_now = None
+                    if np.abs(x).max() > 1e-4:
+                        profiles[t] = doctor.band_levels(x, sr)
+            finally:
+                if solo_now is not None:
+                    b.call("mixer", "soloTrack", solo_now, 0)
+                if not was_playing:
+                    b.call("transport", "stop")
+                    b.call("transport", "setSongPos", float(old_pos))
+            issues = doctor.diagnose(master, meters, profiles, names)
+            self.emit("analysis", master)
+            return {"issues": issues, "master": {k: master.get(k) for k in ("lufs_integrated", "true_peak_dbtp",
+                    "crest_factor_db", "loudness_range_lu", "bands_db_rel", "stereo")},
+                    "tracks_listened": [names[t] for t in profiles], "track_bands_db": {names[t]: p for t, p in profiles.items()}}
+
+        @tool("match_eq", "read", "EQ de correspondance",
+              "Calcule les corrections d'EQ (frequence, gain, type) pour rapprocher l'equilibre spectral d'une "
+              "source de celui d'une reference. source/reference = chemin audio, ou 'last_listen' (derniere ecoute) "
+              "/ 'last_reference' (derniere reference analysee). A appliquer ensuite sur Fruity Parametric EQ 2.",
+              {"source": S, "reference": S, "strength": N}, ["source", "reference"])
+        def match_eq(source, reference, strength=0.7):
+            from . import doctor
+
+            def bands(spec):
+                if spec == "last_listen":
+                    if not getattr(self, "last_listen", None):
+                        raise ValueError("aucune ecoute recente : utilise listen d'abord")
+                    return self.last_listen["bands_db_rel"]
+                if spec == "last_reference":
+                    if not getattr(self, "last_reference", None):
+                        raise ValueError("aucune reference analysee : utilise analyze_reference d'abord")
+                    return self.last_reference["sound"]["bands_db_rel"]
+                x, sr = audio.load(spec)
+                return audio.analyze(x, sr)["bands_db_rel"]
+            eq = doctor.match_eq(bands(source), bands(reference), float(strength))
+            return {"eq": eq, "note": "Corrections larges et prudentes (70 %). Applique-les, reecoute, ajuste."}
+
+        @tool("create_variations", "control", "Variantes",
+              "Produit jusqu'a 4 VARIANTES d'un plan de prod (ex: A intime, B large, C sombre) pour comparer. "
+              "variants = [{label, changes}] ou changes remplace des cles du plan (bpm, key, progression, tracks, "
+              "drums, sections, mix, seed...). Chaque variante a sa preecoute + analyse.",
+              {"plan": {"type": "object"}, "variants": {"type": "array", "items": {"type": "object"}}}, ["plan", "variants"])
+        def create_variations(plan, variants):
+            import copy
+            from . import produce
+            out = []
+            for v in variants[:4]:
+                p = copy.deepcopy(plan)
+                p.update(copy.deepcopy(v.get("changes", {})))
+                p["name"] = "%s - %s" % (plan.get("name", "Prod"), v.get("label", "variante"))
+                res = produce.produce(p)
+                x, sr = audio.load(res["preview"])
+                a = audio.analyze(x, sr, p["name"])
+                out.append({"label": v.get("label"), "name": p["name"], "preview": res["preview"], "folder": res["folder"],
+                            "duration_s": res["duration_s"], "sections": res["sections"],
+                            "analysis": {k: a.get(k) for k in ("lufs_integrated", "spectral_centroid_hz", "crest_factor_db",
+                                                               "bands_db_rel", "stereo")}})
+            return {"variants": out}
 
         @tool("prepare_release", "control", "Preparation de sortie",
               "Prepare la sortie d'un morceau sur les plateformes (Spotify, Apple Music, Deezer, YouTube Music...) : "

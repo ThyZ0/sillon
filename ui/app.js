@@ -88,7 +88,13 @@ function renderCards() {
       ${a.wait ? `<div class="why">Détection automatique en cours (piste ${a.wait.track}, slot ${a.wait.slot ?? "-"})…</div>` : ""}
       <div class="btns"><button class="btn" data-ask="${a.id}" data-d="done">C'est fait</button><button class="btn no" data-ask="${a.id}" data-d="cancel">Annuler</button></div></div>`;
   }
+  for (const [i, s] of (S.suggestions || []).entries()) {
+    h += `<div class="card ask"><h4>Sillon a remarqué</h4><div>${esc(s.text)}</div>
+      <div class="btns"><button class="btn" data-sug="${i}">Corriger avec Sillon</button><button class="btn alt" data-dis="${i}">Ignorer</button></div></div>`;
+  }
   el.innerHTML = h;
+  el.querySelectorAll("[data-sug]").forEach((b) => b.onclick = () => { const s = S.suggestions.splice(+b.dataset.sug, 1)[0]; $("#input").value = s.prompt; renderCards(); showTab("chat"); $("#input").focus(); });
+  el.querySelectorAll("[data-dis]").forEach((b) => b.onclick = () => { S.suggestions.splice(+b.dataset.dis, 1); renderCards(); });
   el.querySelectorAll("[data-ap]").forEach((b) => b.onclick = () => api("/api/approve", { id: b.dataset.ap, decision: b.dataset.d, all: !!b.dataset.all }));
   el.querySelectorAll("[data-ask]").forEach((b) => b.onclick = () => api("/api/ask", { id: b.dataset.ask, decision: b.dataset.d }));
 }
@@ -117,6 +123,20 @@ function renderConv() {
               <audio controls preload="none" src="/api/file?p=${encodeURIComponent(r.preview)}"></audio>
               <div class="btns"><button class="btn alt" data-open="${esc(r.folder)}">Ouvrir le dossier (MIDI + stems)</button></div></div>`;
           } catch { /* resultat tronque : pas de lecteur */ }
+        }
+        if (b.name === "create_variations" && b.result && !b.error) {
+          try {
+            extra = JSON.parse(b.result).variants.map((v) => `<div class="prod"><div class="prod-t">${esc(v.label)} · ${esc(v.duration_s)} s · centre ${esc(v.analysis.spectral_centroid_hz)} Hz</div>
+              <audio controls preload="none" src="/api/file?p=${encodeURIComponent(v.preview)}"></audio>
+              <div class="btns"><button class="btn alt" data-open="${esc(v.folder)}">Dossier</button></div></div>`).join("");
+          } catch { /* ignore */ }
+        }
+        if (b.name === "mix_doctor" && b.result && !b.error) {
+          try {
+            const issues = JSON.parse(b.result).issues || [];
+            extra = `<div class="prod"><div class="prod-t">Mix Doctor · ${issues.length} point(s)</div>` + issues.map((i) =>
+              `<div class="doc p${i.priority}"><b>P${i.priority} · ${esc(i.problem)}</b><div class="why">${esc(i.evidence)}</div><div>→ ${esc(i.action)}</div></div>`).join("") + "</div>";
+          } catch { /* ignore */ }
         }
         return extra + `<details class="tool"><summary><span class="st ${st}">${sym}</span><span class="lbl">${esc(b.label)}</span><span class="arg">${esc(arg)}</span></summary>${b.result ? `<pre>${esc(pretty(b.result))}</pre>` : ""}</details>`;
       }).join("");
@@ -244,6 +264,7 @@ function connect() {
   es.addEventListener("journal", (e) => { S.journal = JSON.parse(e.data); renderHistory(S.journal); });
   es.addEventListener("project", (e) => { S.project = JSON.parse(e.data); renderState(); });
   es.addEventListener("analysis", (e) => renderAnalysis(JSON.parse(e.data)));
+  es.addEventListener("suggestion", (e) => { (S.suggestions = S.suggestions || []).push(JSON.parse(e.data)); renderCards(); });
   es.addEventListener("conv", (e) => {
     const c = JSON.parse(e.data);
     if (!convId || c.id === convId) { const wasNew = !convId; conv = c; convId = c.id; localStorage.setItem("sillon.conv", convId); live = ""; renderConv(); if (wasNew) api("/api/state").then((s) => { S = Object.assign(S, s); renderSessions(); }); }

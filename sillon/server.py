@@ -71,7 +71,36 @@ class App:
             if ok != self.last_connected:
                 self.last_connected = ok
                 self.broadcast("state", self.state())
+            if ok and not self.engine.activity:
+                self._watch()
+            else:
+                time.sleep(3)
+
+    def _watch(self):
+        """Vigie : pendant la lecture, surveille la crete du master et previent si ca sature."""
+        try:
+            playing = self.bridge.call("transport", "isPlaying")
+        except Exception:
+            playing = False
+        if not playing:
             time.sleep(3)
+            return
+        worst = 0.0
+        for _ in range(12):
+            if self.engine.activity:
+                break
+            try:
+                worst = max(worst, self.bridge.call("mixer", "getTrackPeaks", 0, 2) or 0.0)
+            except Exception:
+                break
+            time.sleep(0.25)
+        now = time.time()
+        if worst > 1.0 and now - getattr(self, "_last_tip", 0) > 90:
+            self._last_tip = now
+            import math
+            self.broadcast("suggestion", {
+                "text": "Le master sature pendant la lecture (crête %+.1f dBFS)." % (20 * math.log10(worst)),
+                "prompt": "Mon master sature pendant la lecture. Trouve quelles pistes en sont responsables et corrige-le proprement."})
 
     def state(self):
         s = self.engine.state()
