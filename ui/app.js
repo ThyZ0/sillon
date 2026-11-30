@@ -211,7 +211,7 @@ $("#refresh").onclick = async () => {
 function renderProject(ov) {
   const el = $("#project");
   if (!ov || ov.error) { el.innerHTML = `<div class="empty">${esc(ov && ov.error || "Erreur")}</div>`; return; }
-  $("#projTitle").textContent = `${(ov.title || "").replace(/\s*-\s*FL Studio.*$/, "") || "Sans titre"} · ${ov.tempo} BPM · ${ov.channels.length} channels · ${ov.patterns.length} patterns`;
+  $("#projTitle").textContent = `${(ov.title || "").replace(/\s*-\s*FL Studio.*$/, "") || "Sans titre"} · ${ov.tempo} BPM · ${ov.channels_total} channels · ${ov.patterns.length} patterns`;
   const name = (i) => (ov.mixer_tracks.find((t) => t.index === i) || {}).name || "Insert " + i;
   el.innerHTML = `<div class="section-t">Mixer</div>` + ov.mixer_tracks.map((t) => `<div class="trk"><div class="hd"><span class="num">${t.index}</span><span class="nm">${esc(t.name)}</span>
     <span class="vals">${t.volume_db ?? "?"} dB · pan ${t.pan}${t.muted ? " · MUTE" : ""}${t.solo ? " · SOLO" : ""}</span></div>

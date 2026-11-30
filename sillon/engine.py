@@ -195,7 +195,7 @@ class Engine:
             ov = self.fl.overview()
             self.project = {"title": project_key(ov["title"]), "tempo": ov["tempo"],
                             "tracks": [{"index": t["index"], "name": t["name"], "slots": t["slots"]} for t in ov["mixer_tracks"]],
-                            "channels": len(ov["channels"]), "patterns": len(ov["patterns"])}
+                            "channels": ov["channels_total"], "patterns": len(ov["patterns"])}
             self.emit("project", self.project)
             return ov
 

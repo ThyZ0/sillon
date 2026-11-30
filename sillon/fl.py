@@ -90,8 +90,18 @@ class FL:
         pats = b.values([("patterns", f, [p]) for p in range(1, (n_pat or 0) + 1)
                          for f in ("getPatternName", "getPatternLength")])
         patterns = [{"index": p + 1, "name": pats[p * 2], "length_steps": pats[p * 2 + 1]} for p in range(n_pat or 0)]
+        # projets vocaux : des centaines de channels de prises -> on detaille les 40 premiers, le reste en resume
+        summary = {}
+        for c in channels:
+            summary.setdefault(c["mixer_track"], {"count": 0, "types": set()})
+            summary[c["mixer_track"]]["count"] += 1
+            summary[c["mixer_track"]]["types"].add(c["type"])
         return {"fl": info, "title": title, "tempo": tempo, "playing": playing,
-                "mixer_tracks": tracks, "channels": channels, "patterns": patterns}
+                "mixer_tracks": tracks, "channels_total": len(channels), "channels": channels[:40],
+                "channels_per_mixer_track": {t: {"count": v["count"], "types": sorted(v["types"])} for t, v in summary.items()},
+                "patterns": patterns,
+                "note": None if len(channels) <= 40 else "%d channels : seuls les 40 premiers sont detailles "
+                        "(channels_per_mixer_track resume le reste ; type 4 = audio/prise)." % len(channels)}
 
     def plugin_params(self, track=None, slot=None, channel=None, query=None, limit=200):
         idx, sl = where(track, slot, channel)
