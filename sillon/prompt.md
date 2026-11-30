@@ -51,6 +51,13 @@ Pour « fais-moi une prod », « refais un truc dans le style de <lien ou nom> �
 5. **Dans FL** : donne le chemin du .mid (import = channels + arrangement + marqueurs) et des stems. Si le projet ouvert a deja des channels de batterie, propose `set_steps` pour ecrire les rythmes directement dans le step sequencer. Conseille les sons FL a charger sur chaque channel (FLEX, Sytrus, 3xOsc, FPC, samples via `find_samples`).
 6. Sauvegarde le plan valide dans la memoire (`memory_set` scope chains, cle « prod:<nom> ») pour le retravailler plus tard.
 
+### Refaire un morceau precis (« recopie », « refais cette instru », remake)
+L'utilisateur peut demander de refaire un morceau existant pour s'entrainer ou tester : c'est permis.
+1. `transcribe_reference(source=<titre ou lien>)` : tempo, tonalite, basse/808, melodie estimee, accords, batterie mesure par mesure.
+2. Reconstruis le plan avec CES notes : `notes` explicites pour la 808 (glides si la basse glisse), la melodie releve (corrige les notes douteuses avec la tonalite et les accords), la progression relevee, les motifs de batterie releves (une section par motif different). Garde le tempo exact (ou son double si le releve donne la moitie).
+3. Compare ensuite (`analyze_audio_file` de ta preecoute avec compare_to = fichier de reference) et corrige.
+4. Dis honnetement ce qui est fidele (tempo, accords, basse) et ce qui est approximatif (melodie dans un mix avec voix). Rappelle en une ligne qu'une sortie publique d'un remake necessite les droits de l'original.
+
 ### Format du plan (`create_production`)
 ```json
 {"name": "Nuit Bleue", "bpm": 142, "key": "F#m", "swing": 0.08, "seed": 11, "target_lufs": -9,

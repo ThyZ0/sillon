@@ -395,6 +395,21 @@ class Engine:
                                        bands_db_rel=res["sound"]["bands_db_rel"]))
             return res
 
+        @tool("transcribe_reference", "control", "Releve d'un morceau",
+              "RELEVE un morceau (lien, fichier, ou texte 'artiste titre' : recherche auto) pour le REFAIRE : tempo, "
+              "tonalite, notes de basse/808, ligne melodique principale estimee, accords par demi-mesure, batterie "
+              "mesure par mesure, sur `bars` mesures a partir de `start_bar` (defaut : premier passage plein). "
+              "Les temps des notes sont en beats depuis le debut du passage.",
+              {"source": S, "start_bar": I, "bars": I}, ["source"])
+        def transcribe_reference(source, start_bar=None, bars=8):
+            from . import reference
+            title = None
+            if os.path.exists(source):
+                path = source
+            else:
+                path, title = reference.fetch(source, self.data / "references")
+            return reference.transcribe(str(path), start_bar, bars, title or pathlib.Path(str(path)).name)
+
         @tool("find_samples", "read", "Recherche de samples",
               "Cherche dans les samples d'origine FL (2700+ : kicks, snares, claps, hats, percs, cymbales, risers, "
               "SFX, vocals, loops). role = kick|snare|clap|hat|openhat|perc|rim|crash|tom|shaker|riser|fx ; "

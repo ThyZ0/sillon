@@ -25,8 +25,9 @@ def fetch(url, folder: pathlib.Path):
     folder.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha1(url.encode()).hexdigest()[:12]
     out = folder / (key + ".wav")
+    meta = folder / (key + ".title")
     if out.exists():
-        return out, None
+        return out, (meta.read_text("utf-8") if meta.exists() else None)
     from .produce import ffmpeg
     if not url.startswith(("http://", "https://", "ytsearch")):
         url = "ytsearch1:%s instrumental" % url  # "dans le style de X" : Sillon cherche lui-meme
@@ -37,7 +38,10 @@ def fetch(url, folder: pathlib.Path):
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0 or not out.exists():
         raise RuntimeError("telechargement impossible : " + (r.stderr or r.stdout)[-400:])
-    return out, (r.stdout.strip().splitlines() or [None])[-1]
+    title = (r.stdout.strip().splitlines() or [None])[-1]
+    if title:
+        meta.write_text(title, "utf-8")
+    return out, title
 
 
 def stft(y):
@@ -248,3 +252,97 @@ def analyze_style(path, title=None):
         "notes": "Analyse algorithmique : tempo/tonalite fiables a ~90 %, accords et grille de batterie = estimations. "
                  "Le tempo peut etre double/divise (voir alternatives). S'inspirer du style, ne pas recopier.",
     }
+
+
+# ---------------------------------------------------------------- transcription (pour refaire un morceau)
+def _notes_from_steps(pitches, step_beats, min_len=1):
+    """[(pas, midi|None)] -> notes fusionnees {pitch, start, length} en temps."""
+    notes, cur = [], None
+    for i, p in enumerate(pitches):
+        if cur and p is not None and abs(p - cur["pitch"]) < 0.6:
+            cur["length"] += step_beats
+            continue
+        if cur and cur["length"] >= min_len * step_beats:
+            notes.append(cur)
+        cur = {"pitch": int(round(p)), "start": round(i * step_beats, 3), "length": step_beats, "velocity": 100} if p is not None else None
+    if cur and cur["length"] >= min_len * step_beats:
+        notes.append(cur)
+    return notes
+
+
+def _step_pitch(seg, fmin, fmax, min_clarity=0.6):
+    from .audio import pitch_track
+    if len(seg) < 600 or np.sqrt(np.mean(seg ** 2)) < 1e-4:
+        return None
+    tr = [m for m, c in pitch_track(seg, SR, fmin, fmax) if np.isfinite(m) and c >= min_clarity]
+    return float(np.median(tr)) if len(tr) >= 1 else None
+
+
+def transcribe(path, start_bar=None, bars=8, title=None):
+    """Releve bar par bar : basse/808, melodie principale, accords, batterie. Polyphonie = estimation."""
+    x, sr = audio.load(path)
+    y = signal.resample_poly(x.mean(1), SR, sr) if sr != SR else x.mean(1)
+    f, S = stft(y)
+    from scipy.ndimage import median_filter as mf
+    H, P = mf(S, size=(1, 17)), mf(S, size=(17, 1))
+    Pm = S * (P ** 2 / (P ** 2 + H ** 2 + 1e-12))
+    bands = {"kick": flux(Pm, (f >= 30) & (f < 150)), "snare": flux(Pm, (f >= 1500) & (f < 5000)), "hats": flux(Pm, f >= 7000)}
+    nz = lambda e: e / (np.percentile(e, 99) + 1e-9)
+    bands["snare"] = np.maximum(0, nz(bands["snare"]) - 0.7 * nz(bands["kick"]))
+    env = nz(bands["kick"]) + nz(bands["snare"]) + 0.3 * nz(flux(S, slice(None)))
+    bpm, beats, period = tempo_and_beats(env)
+    kick = bands["kick"]
+    off = int(np.argmax([kick[np.round(beats[o::4]).astype(int)].sum() for o in range(4)]))
+    beats = beats[off:]
+    n_bars = max(1, len(beats) // 4 - 1)
+    rms = np.sqrt((S ** 2).sum(0))
+    if start_bar is None:  # premier passage "plein" (refrain/drop) : souvent le coeur du morceau
+        e = np.array([rms[int(beats[b * 4]):int(beats[b * 4 + 4])].mean() for b in range(n_bars)])
+        full = np.where(e > 0.75 * e.max())[0]
+        start_bar = int(full[0]) if len(full) else 0
+    start_bar = max(0, min(int(start_bar), n_bars - 1))
+    bars = max(1, min(int(bars), n_bars - start_bar))
+    # signaux separes : grave (basse/808) et partie harmonique filtree (melodie)
+    low = signal.sosfilt(signal.butter(4, 220, "low", fs=SR, output="sos"), y)
+    mel = signal.sosfilt(signal.butter(4, [250, 2500], "bandpass", fs=SR, output="sos"), y)
+    fps_to_s = HOP / SR
+    step_s = period * fps_to_s / 4
+    t0 = beats[start_bar * 4] * fps_to_s
+    bass_p, mel_p, drums = [], [], {"kick": [], "snare": [], "hats": []}
+    for k in range(bars * 16):
+        a = int((t0 + k * step_s) * SR)
+        b = int((t0 + (k + 1) * step_s) * SR)
+        seg_l = low[a:b + int(0.05 * SR)]
+        bass_p.append(_step_pitch(seg_l, 30, 250, 0.7))
+        mel_p.append(_step_pitch(mel[a:b], 200, 1400, 0.75))
+    for name, e in bands.items():
+        e = nz(e)
+        rows = []
+        for bb in range(bars):
+            row = ""
+            vals = []
+            for s in range(16):
+                pos = beats[(start_bar + bb) * 4] + s * period / 4
+                i = int(round(pos))
+                vals.append(e[max(0, i - 1):i + 2].max() if i + 2 < len(e) else 0)
+            m = max(vals) or 1
+            row = "".join("x" if v > 0.5 * m and v > np.median(vals) * 1.8 else "." for v in vals)
+            rows.append(row)
+        drums[name] = rows
+    C = chroma(S, f)
+    chords = []
+    for bb in range(bars):
+        a = int(beats[(start_bar + bb) * 4]); z = int(beats[(start_bar + bb) * 4 + 4])
+        h = (a + z) // 2
+        chords.append([chord_of(C[:, a:h].sum(1)), chord_of(C[:, h:z].sum(1))])
+    # basse : on enleve les octaves aberrantes (sub tres grave mal mesure) en ramenant pres de la mediane
+    vals = [p for p in bass_p if p is not None]
+    if vals:
+        med = np.median(vals)
+        bass_p = [None if p is None else p + 12 * round((med - p) / 12) for p in bass_p]
+    return {"title": title, "bpm": bpm, "key": key_of(C.sum(1)), "start_bar": start_bar, "bars": bars,
+            "bass_notes": _notes_from_steps(bass_p, 0.25), "melody_notes": _notes_from_steps(mel_p, 0.25, 2),
+            "chords_per_half_bar": chords, "drums_per_bar": drums,
+            "note": "Releve automatique a partir du mix : la basse et l'accord sont fiables, la melodie est une "
+                    "estimation de la ligne principale (polyphonie, voix et effets la brouillent). Les temps sont en "
+                    "beats depuis le debut du passage releve. Corrige a l'oreille/a la theorie si besoin."}

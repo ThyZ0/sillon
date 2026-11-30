@@ -44,30 +44,21 @@ def _cache():
     return _roots
 
 
-def _name_pc(path):
-    """Classe de hauteur lue dans le nom ('..._C#4OGG' -> 1), ou None."""
+def _name_midi(path):
+    """Note lue dans le nom ('..._C#4OGG' -> 12*4+1), ou None."""
     import re
     m = re.findall(r"(?<![A-Za-z])([A-G])(#?)(-?\d)", pathlib.Path(path).stem.replace("ogg", "").replace("OGG", ""))
     if not m:
         return None
-    n, sharp, _ = m[-1]
-    return ({"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[n] + (1 if sharp else 0)) % 12
+    n, sharp, octave = m[-1]
+    return 12 * int(octave) + {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[n] + (1 if sharp else 0)
 
 
-def _measure_root(path):
+def _measure(path):
     from .audio import pitch_track
     x = produce.load_sample(path).mean(1)[: SR * 2]
     tr = [m for m, _ in pitch_track(x, SR) if np.isfinite(m)]
-    if len(tr) < 3:
-        return None
-    measured = float(np.median(tr))
-    pc = _name_pc(path)
-    if pc is None:
-        return measured
-    # la note du nom fait foi pour la classe de hauteur, la mesure donne l'octave (les packs FL different)
-    cands = [12 * o + pc for o in range(0, 11)]
-    best = min(cands, key=lambda c: abs(c - measured))
-    return float(best) if abs(best - measured) < 2.5 else measured
+    return float(np.median(tr)) if len(tr) >= 3 else None
 
 
 def files(name):
@@ -77,22 +68,29 @@ def files(name):
 
 
 def zones(name):
-    """[(hauteur mesuree, chemin)] pour un instrument."""
+    """[(hauteur, chemin)] pour un instrument. Les noms de fichiers donnent la note ; l'octave de reference du pack
+    est fixee par vote sur toutes les mesures (la mesure seule se trompe dans l'extreme aigu/grave)."""
     roots, changed = _cache(), False
-    out = []
-    for p in files(name):
-        key = str(p)
+    fs = [str(p) for p in files(name)]
+    for key in fs:
         if key not in roots:
             try:
-                roots[key] = _measure_root(key)
+                roots[key] = _measure(key)
             except Exception:
                 roots[key] = None
             changed = True
-        if roots[key] is not None:
-            out.append((roots[key], key))
     if changed:
         CACHE.parent.mkdir(parents=True, exist_ok=True)
         CACHE.write_text(json.dumps(roots), "utf-8")
+    named = [(k, _name_midi(k)) for k in fs]
+    votes = [round((roots[k] - n) / 12) * 12 for k, n in named if n is not None and roots[k] is not None]
+    offset = max(set(votes), key=votes.count) if votes else 12
+    out = []
+    for k, n in named:
+        if n is not None:
+            out.append((float(n + offset), k))
+        elif roots[k] is not None:
+            out.append((roots[k], k))
     return sorted(out)
 
 
