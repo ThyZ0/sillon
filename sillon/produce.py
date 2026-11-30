@@ -549,8 +549,9 @@ def write_midi(bp, ev, markers, path):
         ch = 9 if inst in GM_DRUM else 0
         msgs = []
         for s, d, p, v, _ in notes:
-            msgs.append((int(round(s * 96)), 1, mido.Message("note_on", channel=ch, note=int(p), velocity=int(v))))
-            msgs.append((int(round((s + d) * 96)), 0, mido.Message("note_off", channel=ch, note=int(p), velocity=0)))
+            p, v = min(127, max(0, int(p))), min(127, max(1, int(v)))  # le plan vient de l'IA : on borne
+            msgs.append((int(round(s * 96)), 1, mido.Message("note_on", channel=ch, note=p, velocity=v)))
+            msgs.append((int(round((s + d) * 96)), 0, mido.Message("note_off", channel=ch, note=p, velocity=0)))
         now = 0
         for tick, _, m in sorted(msgs, key=lambda e: (e[0], e[1])):
             tr.append(m.copy(time=max(0, tick - now)))
