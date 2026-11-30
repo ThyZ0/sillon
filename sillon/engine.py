@@ -794,6 +794,15 @@ class Engine:
             return {"wav": str(folder / fname), "device": box["dev"], "analysis": {k: ana.get(k) for k in (
                 "silence", "warning", "lufs_integrated", "true_peak_dbtp", "bands_db_rel")}}
 
+        @tool("render_midi", "control", "MIDI en WAV",
+              "Transforme n'importe quel fichier MIDI en WAV (instruments echantillonnes FL : piano, glockenspiel, 808... "
+              "+ kit de batterie). `sounds` optionnel : {nom de piste: son}. Le WAV est range dans Sillon Prods.",
+              {"path": S, "name": S, "sounds": {"type": "object"}, "bpm": N}, ["path"])
+        def render_midi(path, name=None, sounds=None, bpm=None):
+            from . import produce
+            r = produce.render_midi(path, name, sounds, bpm)
+            return {k: r[k] for k in ("wav", "folder", "duration_s", "tracks", "samples_used")}
+
         @tool("set_steps", "write", "Step sequencer",
               "Ecrit des rythmes directement dans le step sequencer de FL (pattern courant ou `pattern`). "
               "steps = {channel (index ou partie du nom, ex 'kick'): 'x...x...x...x...'}. Verifie et annulable.",

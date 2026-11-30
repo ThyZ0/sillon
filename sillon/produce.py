@@ -906,3 +906,48 @@ def produce(bp):
             "duration_s": round(bars * 4 * 60 / float(bp.get("bpm", 140)), 1),
             "sections": [m[1] for m in markers], "samples_used": used,
             "tracks": {k: len(v) for k, v in ev.items()}}
+
+
+def render_midi(path, name=None, sounds=None, bpm=None):
+    """N'importe quel fichier MIDI -> WAV (instruments echantillonnes FL + kit). `sounds` = {piste: son}."""
+    mf = mido.MidiFile(str(path))
+    tempo = next((m.tempo for t in mf.tracks for m in t if m.type == "set_tempo"), mido.bpm2tempo(120))
+    bpm = bpm or round(mido.tempo2bpm(tempo), 2)
+    tpb = mf.ticks_per_beat
+    tracks, drums, total = [], {}, 0.0
+    for i, t in enumerate(mf.tracks):
+        tname = next((m.name for m in t if m.type == "track_name"), "Piste %d" % i)
+        now, on, notes, ch = 0, {}, [], None
+        for m in t:
+            now += m.time
+            if m.type == "note_on" and m.velocity > 0:
+                on[(m.channel, m.note)] = (now, m.velocity)
+                ch = m.channel
+            elif m.type in ("note_off", "note_on") and (m.channel, m.note) in on:
+                st, v = on.pop((m.channel, m.note))
+                notes.append({"pitch": m.note, "start": st / tpb, "length": max(0.125, (now - st) / tpb), "velocity": v})
+        if not notes:
+            continue
+        total = max(total, max(n["start"] + n["length"] for n in notes))
+        low = tname.lower()
+        if ch == 9 or any(k in low for k in ("kick", "snare", "clap", "hat", "drum", "perc")):
+            for n in notes:
+                role = {36: "kick", 35: "kick", 38: "snare", 40: "snare", 39: "clap", 42: "hat", 44: "hat", 46: "openhat",
+                        49: "crash"}.get(n["pitch"], "kick" if "kick" in low else "snare" if "snare" in low else
+                                         "clap" if "clap" in low else "hat" if "hat" in low else "perc")
+                drums.setdefault(role, []).append(n["start"])
+            continue
+        avg = sum(n["pitch"] for n in notes) / len(notes)
+        snd = (sounds or {}).get(tname) or ("808" if avg < 50 else "piano" if avg < 72 else "bell")
+        tracks.append({"name": tname, "sound": snd, "role": "bass" if snd in ("808", "sub", "realbass") else "melody",
+                       "notes": notes})
+    bars = max(1, int(np.ceil(total / 4)))
+    for tr in tracks:
+        tr["loop_bars"] = bars
+    pats = {r: "".join("x" if any(abs(x - k * 0.25) < 0.06 for x in xs) else "." for k in range(bars * 16))
+            for r, xs in drums.items()}
+    plan = {"name": name or pathlib.Path(str(path)).stem, "bpm": bpm, "seed": 1, "humanize": 0, "target_lufs": -10,
+            "sidechain": False, "drums": {"patterns": {"midi": pats}, "crash": False, "riser": False, "variation": False},
+            "tracks": tracks, "sections": [{"name": "MIDI", "bars": bars, "drums": "midi" if pats else None,
+                                            "play": [t["name"] for t in tracks], "fill": False}]}
+    return produce(plan)
