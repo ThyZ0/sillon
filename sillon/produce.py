@@ -769,9 +769,36 @@ def limiter(x, ceiling_db=-1.0, lookahead_ms=5.0, release_ms=80.0):
     return y, float(-np.percentile(np.minimum(g_db, sm), 1))
 
 
-def master(x, target_lufs, max_reduction_db=5.0):
+def glue(x, ratio=2.0, attack_ms=15.0, release_ms=150.0, depth_db=4.0):
+    """Compression de bus douce (RMS, lente) : resserre la dynamique de ~depth_db sans toucher au timbre."""
+    rms = np.sqrt(signal.lfilter([1 - np.exp(-1 / (0.01 * SR))], [1, -np.exp(-1 / (0.01 * SR))], (x ** 2).mean(1)) + 1e-12)
+    lvl = 20 * np.log10(rms)
+    thr = np.percentile(lvl[lvl > lvl.max() - 40], 90) - depth_db  # seuil : sous les passages forts
+    over = np.maximum(0.0, lvl - thr)
+    gr = over * (1 - 1 / ratio)
+    a_att, a_rel = np.exp(-1 / (attack_ms * SR / 1000)), np.exp(-1 / (release_ms * SR / 1000))
+    sm = np.empty_like(gr)
+    g = 0.0
+    for i in range(0, len(gr), 64):  # lissage attaque/relache par blocs de 64 echantillons (rapide en Python)
+        target = gr[i:i + 64].max()
+        coef = a_att ** 64 if target > g else a_rel ** 64
+        g = target + (g - target) * coef
+        sm[i:i + 64] = g
+    return x * (10 ** (-sm / 20))[:, None]
+
+
+def master(x, target_lufs, max_reduction_db=6.0):
     """Sonie visee SANS ecraser : si la cible demande plus de `max_reduction_db` de limitation, on vise moins fort."""
     from .audio import loudness
+    x = glue(x)
+    # soft clip des seules cretes (0.3 % des echantillons, transitoires de kick/snare de quelques ms) :
+    # inaudible, contrairement a une saturation de tout le mix, et libere ~4 dB pour le limiteur
+    ref = np.percentile(np.abs(x), 99.7) + 1e-9
+    x = x / ref * 0.85
+    knee = 0.85
+    mag = np.abs(x)
+    over = mag > knee
+    x[over] = np.sign(x[over]) * (knee + (1 - knee) * np.tanh((mag[over] - knee) / (1 - knee)))
     lufs, _, _ = loudness(x, SR)
     if lufs is None:
         return x
