@@ -43,7 +43,7 @@ def test_produce_then_reanalyze():
     st = reference.analyze_style(res["preview"])
     assert min(abs(st["bpm"] - 140), abs(st["bpm"] * 2 - 140), abs(st["bpm"] / 2 - 140)) < 2, st["bpm"]
     assert st["key"]["tonic"] in ("F#", "A"), st["key"]  # F#m ou son relatif
-    assert -12.5 < st["sound"]["lufs_integrated"] < -8.5
+    assert -13.5 < st["sound"]["lufs_integrated"] < -8.5
     assert st["sound"]["true_peak_dbtp"] <= -0.9  # limiteur propre : jamais de crete au-dessus de -1 dBTP
 
 

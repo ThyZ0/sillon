@@ -716,6 +716,8 @@ def render(bp, ev, total_bars):
         if inst in ("snare", "clap"):  # petite piece autour de la snare : moins "sample sec", plus de profondeur
             buf = buf + signal.fftconvolve(buf, reverb_ir(0.7, seed=4), axes=0)[:length] * 0.12
         stems[inst] = buf * 10 ** (float(mixcfg.get(inst, 0)) / 20)
+    if bp.get("auto_balance", True):
+        auto_balance(stems, bp, mixcfg)
     # sidechain : les pistes tenues respirent avec le kick
     if bp.get("sidechain", True) and "kick" in ev:
         duck = np.ones(length)
@@ -785,6 +787,47 @@ def glue(x, ratio=2.0, attack_ms=15.0, release_ms=150.0, depth_db=4.0):
         g = target + (g - target) * coef
         sm[i:i + 64] = g
     return x * (10 ** (-sm / 20))[:, None]
+
+
+# niveaux cibles (dB RMS sur les passages ou la piste joue), relatifs au kick : un equilibre de mix "pro" de base
+BALANCE = {"kick": 0, "bass": -1, "snare": -2, "clap": -4, "tom": -8, "hat": -11, "perc": -12, "rim": -12,
+           "openhat": -13, "shaker": -14, "crash": -16, "riser": -14, "lead": -5, "chords": -8, "pad": -11}
+
+
+def _active_db(x):
+    fr = int(0.05 * SR)
+    n = len(x) // fr
+    if not n:
+        return None
+    e = (x[: n * fr] ** 2).mean(1).reshape(n, fr).mean(1)
+    db = 10 * np.log10(e + 1e-12)
+    act = db[db > db.max() - 30]
+    return float(10 * np.log10(np.mean(10 ** (act / 10)))) if len(act) else None
+
+
+def auto_balance(stems, bp, mixcfg):
+    """Place chaque piste a son niveau cible selon son role ; les reglages `mix` du plan s'ajoutent par-dessus."""
+    roles = {}
+    for t in bp.get("tracks", []):
+        r = t.get("role", "melody")
+        snd = t.get("sound", "")
+        roles[t["name"]] = "bass" if r == "bass" else ("pad" if snd in ("pad", "strings", "choir", "choir_ooh", "pad_fantasy")
+                                                     else "chords" if r == "chords" else "lead")
+    levels = {k: _active_db(v) for k, v in stems.items() if k != "texture"}
+    ref_name = "kick" if levels.get("kick") is not None else max((k for k in levels if levels[k] is not None),
+                                                                  key=lambda k: levels[k], default=None)
+    if ref_name is None:
+        return
+    ref = levels[ref_name] - float(mixcfg.get(ref_name, 0)) - BALANCE.get(roles.get(ref_name, ref_name), 0)
+    for k, lv in levels.items():
+        if lv is None:
+            continue
+        role = roles.get(k, k)
+        if role not in BALANCE:
+            continue
+        m = float(mixcfg.get(k, 0))
+        g = float(np.clip(ref + BALANCE[role] + m - lv, -18, 18))
+        stems[k] = stems[k] * 10 ** (g / 20)
 
 
 def master(x, target_lufs, max_reduction_db=6.0):
