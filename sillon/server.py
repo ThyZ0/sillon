@@ -58,9 +58,12 @@ class App:
         while True:
             ok = False
             if self.bridge.send and not self.engine.activity:
+                old = self.bridge.timeout
                 try:
-                    self.bridge.timeout, old = 1.5, self.bridge.timeout
+                    self.bridge.timeout = 1.5
                     ok = bool(self.bridge.ping())
+                except Exception:  # une erreur de transport ne doit jamais tuer la surveillance
+                    self.bridge.info, ok = None, False
                 finally:
                     self.bridge.timeout = old
             elif self.engine.activity:

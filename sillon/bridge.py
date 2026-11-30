@@ -91,6 +91,6 @@ class Bridge:
     def ping(self):
         try:
             self.info = self.call("sillon", "ping")
-        except FLError:
+        except (FLError, OSError, ValueError, SyntaxError):
             self.info = None
         return self.info
