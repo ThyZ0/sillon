@@ -38,6 +38,26 @@ def start_engine():
     return False
 
 
+def bind_drop(window):
+    """Glisser-deposer : le vrai chemin des fichiers deposes (voix, instru, MIDI) est envoye a l'interface."""
+    import json
+    from webview.dom import DOMEventHandler
+
+    def on_drop(e):
+        files = (e.get("dataTransfer") or {}).get("files", [])
+        paths = [f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")]
+        if paths:
+            window.evaluate_js("window.sillonDropped && window.sillonDropped(%s)" % json.dumps(paths))
+    try:
+        loaded = getattr(window.events, "loaded", None)
+        if loaded is not None and hasattr(loaded, "wait"):
+            loaded.wait(20)  # la page doit etre chargee pour acceder au document
+        window.dom.document.events.dragover += DOMEventHandler(lambda e: None, True, True)
+        window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
+    except Exception as err:  # fenetre sans DOM (ancienne version) : pas de glisser-deposer, le reste marche
+        print("glisser-deposer indisponible :", err)
+
+
 def main():
     if "--headless" in sys.argv:
         if running():
@@ -54,10 +74,10 @@ def main():
             import webview
             store = pathlib.Path(os.environ.get("APPDATA", ".")) / "Sillon" / "webview"
             store.mkdir(parents=True, exist_ok=True)
-            webview.create_window("Sillon", URL, width=460, height=900, min_size=(380, 520),
-                                  on_top="--on-top" in sys.argv, background_color="#0d0f12")
+            win = webview.create_window("Sillon", URL, width=460, height=900, min_size=(380, 520),
+                                        on_top="--on-top" in sys.argv, background_color="#0d0f12")
             # private_mode=False : la fenetre se souvient de la conversation ouverte
-            webview.start(private_mode=False, storage_path=str(store))
+            webview.start(bind_drop, win, private_mode=False, storage_path=str(store))
             return
         except Exception as e:
             print("fenetre native indisponible (%s), ouverture dans le navigateur" % e)

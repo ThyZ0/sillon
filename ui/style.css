@@ -159,3 +159,5 @@ dialog h2 { margin: 0 0 8px; font-size: 15px; }
 dialog li { margin-bottom: 6px; }
 .empty { color: var(--muted); padding: 24px 12px; text-align: center; }
 .empty h3 { color: var(--text); margin: 0 0 6px; font-size: 15px; }
+
+body.dragging .composer textarea { border-color: var(--accent); box-shadow: 0 0 0 2px #f0913a55; }
