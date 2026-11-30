@@ -341,6 +341,62 @@ class Engine:
                 return {"done": True, "verified": False}
             return {"done": False, "message": "annule ou delai depasse"}
 
+        @tool("analyze_reference", "read", "Analyse de reference",
+              "Analyse le STYLE d'une prod : lien (YouTube, SoundCloud...) ou fichier audio. Renvoie tempo (+ double/"
+              "moitie), tonalite, progression d'accords, grille de batterie sur 1 mesure, swing, structure (sections "
+              "par energie), sub/808, sonie et equilibre spectral. Sert a composer DANS LE STYLE, pas a copier.",
+              {"source": dict(S, description="URL ou chemin de fichier audio")}, ["source"])
+        def analyze_reference(source):
+            from . import reference
+            title = None
+            if source.startswith("http"):
+                path, title = reference.fetch(source, self.data / "references")
+            else:
+                path = source
+            res = reference.analyze_style(str(path), title or pathlib.Path(str(path)).name)
+            res["audio_file"] = str(path)
+            self.last_reference = res
+            self.emit("analysis", dict(res["sound"], source="Reference : %s" % (title or path),
+                                       bands_db_rel=res["sound"]["bands_db_rel"]))
+            return res
+
+        @tool("find_samples", "read", "Recherche de samples",
+              "Cherche dans les samples d'origine FL (2700+ : kicks, snares, claps, hats, percs, cymbales, risers, "
+              "SFX, vocals, loops). role = kick|snare|clap|hat|openhat|perc|rim|crash|tom|shaker|riser|fx ; "
+              "query = mots-cles dans le chemin (ex: 'trap', '808', 'vinyl').", {"role": S, "query": S, "limit": I})
+        def find_samples(role=None, query=None, limit=30):
+            from . import produce
+            return produce.find_samples(role, query, limit)
+
+        @tool("create_production", "control", "Production",
+              "Compose et produit un morceau COMPLET a partir d'un plan JSON : MIDI multipiste (a importer dans FL), "
+              "stems wav et preecoute mixee (samples FL + synthes Sillon), puis l'ANALYSE de la preecoute (et l'ecart "
+              "avec la derniere reference analysee). Voir le format du plan dans tes instructions.",
+              {"plan": {"type": "object"}}, ["plan"])
+        def create_production(plan):
+            from . import produce
+            res = produce.produce(plan)
+            x, sr = audio.load(res["preview"])
+            ana = audio.analyze(x, sr, "Preecoute : %s" % plan.get("name"))
+            res["preview_analysis"] = {k: ana.get(k) for k in ("lufs_integrated", "true_peak_dbtp", "crest_factor_db",
+                                                                "bands_db_rel", "spectral_centroid_hz", "stereo")}
+            ref = getattr(self, "last_reference", None)
+            if ref:
+                res["vs_reference"] = audio.compare(ana, ref["sound"])
+            res["import_in_fl"] = ("Glisser le .mid dans FL (ou Fichier > Importer > Fichier MIDI) : une piste = un "
+                                   "channel, arrangement et marqueurs de sections inclus. Les stems .wav se glissent "
+                                   "directement dans la playlist.")
+            self.emit("analysis", ana)
+            self.emit("production", res)
+            return res
+
+        @tool("set_steps", "write", "Step sequencer",
+              "Ecrit des rythmes directement dans le step sequencer de FL (pattern courant ou `pattern`). "
+              "steps = {channel (index ou partie du nom, ex 'kick'): 'x...x...x...x...'}. Verifie et annulable.",
+              {"steps": {"type": "object"}, "pattern": I, **WHY}, ["steps"])
+        def set_steps(steps, pattern=None, why=""):
+            return self.fl.set_steps(steps, pattern, why)
+
         @tool("set_plan", "control", "Plan",
               "Affiche/met a jour le plan d'action dans l'interface. steps = [{text, status: todo|doing|done|skipped}].",
               {"steps": {"type": "array", "items": {"type": "object"}}, "goal": S}, ["steps"])

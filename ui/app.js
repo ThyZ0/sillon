@@ -109,12 +109,22 @@ function renderConv() {
         const st = b.result === null || b.result === undefined ? (conv.busy && last ? "run" : "ko") : b.error ? "ko" : "ok";
         const sym = { run: "◌", ok: "✓", ko: "✕" }[st];
         const arg = describeArgs(b.name, b.input).join(" · ");
-        return `<details class="tool"><summary><span class="st ${st}">${sym}</span><span class="lbl">${esc(b.label)}</span><span class="arg">${esc(arg)}</span></summary>${b.result ? `<pre>${esc(pretty(b.result))}</pre>` : ""}</details>`;
+        let extra = "";
+        if (b.name === "create_production" && b.result && !b.error) {
+          try {
+            const r = JSON.parse(b.result);
+            extra = `<div class="prod"><div class="prod-t">${esc((b.input.plan || {}).name || "Prod")} · ${esc(r.duration_s)} s · ${esc((r.sections || []).join(" › "))}</div>
+              <audio controls preload="none" src="/api/file?p=${encodeURIComponent(r.preview)}"></audio>
+              <div class="btns"><button class="btn alt" data-open="${esc(r.folder)}">Ouvrir le dossier (MIDI + stems)</button></div></div>`;
+          } catch { /* resultat tronque : pas de lecteur */ }
+        }
+        return extra + `<details class="tool"><summary><span class="st ${st}">${sym}</span><span class="lbl">${esc(b.label)}</span><span class="arg">${esc(arg)}</span></summary>${b.result ? `<pre>${esc(pretty(b.result))}</pre>` : ""}</details>`;
       }).join("");
       if (last && conv.busy) h += `<div class="text typing">${live ? md(live) : ""}</div>`;
       return `<div class="msg assistant">${h}</div>`;
     }).join("");
   }
+  el.querySelectorAll("[data-open]").forEach((b) => b.onclick = () => api("/api/open", { path: b.dataset.open }));
   if (atBottom) el.scrollTop = el.scrollHeight;
   $("#send").hidden = !!(conv && conv.busy);
   $("#stop").hidden = !(conv && conv.busy);

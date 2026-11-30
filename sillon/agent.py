@@ -152,7 +152,7 @@ def summarize(content):
     if isinstance(content, list):
         content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
     text = str(content or "")
-    return text if len(text) < 6000 else text[:6000] + "..."
+    return text if len(text) < 30000 else text[:30000] + "..."
 
 
 class Conversations:

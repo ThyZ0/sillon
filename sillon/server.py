@@ -116,6 +116,18 @@ def make_handler(app: App):
                 cid = parse_qs(url.query).get("id", [None])[0]
                 c = app.convs.get(cid)
                 return self._json(dict(c.data, busy=c.busy))
+            if p == "/api/file":  # lecture des preecoutes : uniquement dans Documents\Sillon Prods
+                from .produce import OUT
+                f = pathlib.Path(parse_qs(url.query).get("p", [""])[0]).resolve()
+                if OUT.resolve() not in f.parents or not f.is_file():
+                    return self._json({"error": "refuse"}, 403)
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             f = (UI / (p.lstrip("/") or "index.html")).resolve()
             if UI.resolve() not in f.parents or not f.is_file():
                 return self._json({"error": "introuvable"}, 404)
@@ -156,6 +168,13 @@ def make_handler(app: App):
                     res = e.undo(b.get("group"))
                     app.broadcast("state", app.state())
                     return self._json(res)
+                elif p == "/api/open":  # ouvrir le dossier d'une prod dans l'Explorateur
+                    import os
+                    from .produce import OUT
+                    f = pathlib.Path(b["path"]).resolve()
+                    if OUT.resolve() != f and OUT.resolve() not in f.parents:
+                        return self._json({"error": "refuse"}, 403)
+                    os.startfile(str(f))
                 elif p == "/api/tool":  # boutons de l'interface (ex: rafraichir le projet)
                     return self._json(e.call(b["name"], b.get("args")))
                 else:

@@ -57,6 +57,30 @@ Toute l'intelligence est côté application (testable sans FL : `python -m pytes
 | Lire les notes existantes / les clips de playlist / rendre l'audio | Impossible via l'API : export manuel puis `analyze_audio_file` |
 | EQ intégré des pistes mixer, niveau des sends | Selon version de l'API (FL 2024+), erreurs propres sinon |
 
+## Production (créer des morceaux)
+
+« Fais-moi une prod trap sombre à 140 », « refais un truc dans le style de <lien> » :
+
+- `analyze_reference` : télécharge l'audio du lien (yt-dlp + ffmpeg) ou lit un fichier, et en extrait le **style**.
+  Il retrouve le tempo, avec son double et sa moitié, la tonalité, la progression d'accords, la grille de batterie,
+  le swing, les sections par énergie, la place du sub et la balance spectrale. Testé en aller-retour sur des prods de
+  Sillon à 72, 90, 128, 140 et 160 BPM : tempo et tonalité justes, accords reconnus (le point de départ de la boucle
+  peut être décalé), grille de batterie approximative.
+- `create_production` : l'assistant écrit un plan (tempo, tonalité, progression, motifs de batterie avec rolls et
+  ghost notes, 808 avec slides, mélodies, sections et arrangement, mix). Sillon en tire :
+  - un **MIDI multipiste** à glisser dans FL : une piste devient un channel, avec les marqueurs de sections ;
+  - des **stems wav** et une **préécoute mixée**, rendue avec les samples d'origine de FL et les synthés de Sillon
+    (808, sub, pad, cordes, keys, pluck, arp, cloche FM, lead), avec sidechain, reverb, limiteur et sonie visée ;
+  - l'**analyse de la préécoute** et son écart avec la référence, pour corriger et relancer.
+- `set_steps` : écrit les rythmes directement dans le step sequencer de FL (API officielle, annulable).
+- `find_samples` : recherche parmi les 2 700 samples d'origine de FL. Beaucoup sont de l'OGG dans un conteneur
+  WAV : Sillon les décode lui-même.
+- Règle : on s'inspire du style, on ne recopie jamais une mélodie, un texte ou un sample identifiable.
+
+Les prods sont enregistrées dans `Documents\Sillon Prods\<nom>\`. Le chat affiche un lecteur et un bouton pour ouvrir
+le dossier. La préécoute sert de maquette : le son final vient des instruments de FL que tu charges sur les channels
+importés.
+
 ## Données
 
 `%APPDATA%\Sillon` : `sessions/` (conversations), `journal.json` (historique annulable), `memory.json`

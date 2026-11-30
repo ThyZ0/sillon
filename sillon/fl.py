@@ -242,6 +242,35 @@ class FL:
                           target={"channel": channel})
         return {"channel": channel, "changes": done}
 
+    def find_channel(self, ref):
+        if isinstance(ref, int) or str(ref).isdigit():
+            return int(ref)
+        n = self.b.call("channels", "channelCount")
+        names = self.b.values([("channels", "getChannelName", [c]) for c in range(n)], "")
+        hit = [c for c, nm in enumerate(names) if str(ref).lower() in (nm or "").lower()]
+        if not hit:
+            raise FLError("aucun channel ne contient '%s' (channels : %s)" % (ref, names))
+        return hit[0]
+
+    def set_steps(self, steps, pattern=None, why=""):
+        """Ecrit des pas dans le step sequencer du pattern courant. steps = {channel(index ou nom): 'x...x...'}"""
+        b = self.b
+        if pattern is not None:
+            b.call("patterns", "jumpToPattern", int(pattern))
+        done, undo = [], []
+        for ref, pat in steps.items():
+            ch = self.find_channel(ref)
+            pat = pat.replace(" ", "").replace("|", "")
+            old = b.values([("channels", "getGridBit", [ch, i]) for i in range(len(pat))], False)
+            b.batch([("channels", "setGridBit", [ch, i, c in "xXo"]) for i, c in enumerate(pat)])
+            now = b.values([("channels", "getGridBit", [ch, i]) for i in range(len(pat))], False)
+            ok = all(bool(n) == (c in "xXo") for n, c in zip(now, pat))
+            undo += [("channels", "setGridBit", [ch, i, bool(o)]) for i, o in enumerate(old)]
+            done.append({"channel": ch, "name": b.call("channels", "getChannelName", ch), "pattern": pat, "verified": ok})
+        self.j.record("Step sequencer : " + ", ".join("%s %s" % (d["name"], d["pattern"]) for d in done), undo=undo,
+                      why=why, target={"pattern": pattern})
+        return done
+
     def transport(self, action, position=None):
         b = self.b
         if position is not None:
