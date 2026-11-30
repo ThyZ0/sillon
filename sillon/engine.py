@@ -667,6 +667,59 @@ class Engine:
                 ff = None
             return release.prepare(source, title, artist, produce.OUT, ffmpeg=ff, **kw)
 
+        FL_TEMPLATES = pathlib.Path(r"C:\Program Files\Image-Line\FL Studio 21\Data\Templates")
+
+        @tool("list_fl_templates", "read", "Modeles FL",
+              "Liste les modeles de projet FL (avec instruments deja charges) : Trap, HipHop-Trap, Chillout, EDM-House...")
+        def list_fl_templates():
+            return sorted(str(p.relative_to(FL_TEMPLATES)).replace(".flp", "") for p in FL_TEMPLATES.rglob("*.flp"))
+
+        @tool("open_fl_template", "write", "Ouvrir un modele FL",
+              "Ouvre un modele de projet FL avec ses instruments (FL demande lui-meme s'il faut sauvegarder le projet "
+              "en cours). Sert au mode 'prod dans FL' : ensuite set_steps / write_notes sur ses channels, puis "
+              "record_fl pour capturer le rendu avec les vrais instruments de FL.", {"template": S, **WHY}, ["template"])
+        def open_fl_template(template, why=""):
+            import subprocess
+            cands = [p for p in FL_TEMPLATES.rglob("*.flp") if template.lower() in str(p.relative_to(FL_TEMPLATES)).lower()]
+            if not cands:
+                return {"error": "modele introuvable", "available": list_fl_templates()}
+            exe = next(FL_TEMPLATES.parent.parent.glob("FL64.exe"), None)
+            if not exe:
+                return {"error": "FL64.exe introuvable"}
+            before = (self.bridge.info or {}).get("title")
+            subprocess.Popen([str(exe), str(cands[0])])
+            return {"opening": str(cands[0].name), "previous_title": before,
+                    "next": "Si FL demande de sauvegarder le projet en cours, l'utilisateur choisit. Attends quelques "
+                            "secondes puis project_overview pour lire les channels du modele."}
+
+        @tool("record_fl", "control", "Enregistrement depuis FL",
+              "Enregistre ce que FL JOUE (capture de la sortie audio) : le rendu avec les vrais instruments du "
+              "projet. Lit depuis `position` (0 = debut) pendant `seconds`, sauvegarde un WAV 24 bits dans "
+              "Documents/Sillon Prods/Enregistrements FL, et l'analyse.", {"seconds": N, "position": N, "name": S})
+        def record_fl(seconds=30, position=0, name=None):
+            from . import produce
+            import soundfile as sf
+            seconds = max(2.0, min(float(seconds), 300.0))
+            b = self.bridge
+            was_playing = b.call("transport", "isPlaying")
+            if was_playing:
+                b.call("transport", "stop")
+            b.call("transport", "setSongPos", float(position or 0))
+            box = {}
+            th = threading.Thread(target=lambda: box.update(zip(("x", "sr", "dev"), audio.capture(seconds))))
+            th.start()
+            b.call("transport", "start")
+            th.join()
+            b.call("transport", "stop")
+            folder = produce.OUT / "Enregistrements FL"
+            folder.mkdir(parents=True, exist_ok=True)
+            fname = pianoroll.safe(name or "FL %s" % time.strftime("%Y-%m-%d %H%M%S")) + ".wav"
+            sf.write(str(folder / fname), box["x"], box["sr"], subtype="PCM_24")
+            ana = audio.analyze(box["x"], box["sr"], fname)
+            self.emit("analysis", ana)
+            return {"wav": str(folder / fname), "device": box["dev"], "analysis": {k: ana.get(k) for k in (
+                "silence", "warning", "lufs_integrated", "true_peak_dbtp", "bands_db_rel")}}
+
         @tool("set_steps", "write", "Step sequencer",
               "Ecrit des rythmes directement dans le step sequencer de FL (pattern courant ou `pattern`). "
               "steps = {channel (index ou partie du nom, ex 'kick'): 'x...x...x...x...'}. Verifie et annulable.",
