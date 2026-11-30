@@ -390,6 +390,22 @@ class Engine:
             self.emit("production", res)
             return res
 
+        @tool("prepare_release", "control", "Preparation de sortie",
+              "Prepare la sortie d'un morceau sur les plateformes (Spotify, Apple Music, Deezer, YouTube Music...) : "
+              "master WAV 44.1 kHz/24 bits avec true peak <= -1 dBTP, MP3 320, pochette 3000x3000 (fournie ou generee), "
+              "metadata.json, CHECKLIST et liens des distributeurs. L'envoi final se fait par l'artiste chez un "
+              "distributeur (compte et declarations de droits obligatoires). `source` = preview.wav d'une prod, ou un "
+              "export de FL. `target_lufs` optionnel (sinon la sonie est conservee).",
+              {"source": S, "title": S, "artist": S, "genre": S, "cover": S, "explicit": B, "target_lufs": N,
+               "release_date": S}, ["source", "title", "artist"])
+        def prepare_release(source, title, artist, **kw):
+            from . import release, produce
+            try:
+                ff = produce.ffmpeg()
+            except RuntimeError:
+                ff = None
+            return release.prepare(source, title, artist, produce.OUT, ffmpeg=ff, **kw)
+
         @tool("set_steps", "write", "Step sequencer",
               "Ecrit des rythmes directement dans le step sequencer de FL (pattern courant ou `pattern`). "
               "steps = {channel (index ou partie du nom, ex 'kick'): 'x...x...x...x...'}. Verifie et annulable.",

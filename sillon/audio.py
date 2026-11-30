@@ -81,7 +81,8 @@ def analyze(x, sr, label=""):
         return res
     lufs, lra, blocks = loudness(x, sr)
     # oversampling x4 pour estimer le true peak
-    tp = np.abs(signal.resample_poly(x[: sr * 30], 4, 1, axis=0)).max()
+    over = signal.resample_poly(x[: sr * 30], 4, 1, axis=0)
+    tp = np.abs(over[256:-256] if len(over) > 1024 else over).max()  # bords exclus : la coupure cree des faux pics
     res.update({
         "peak_dbfs": round(db(peak), 2), "true_peak_dbtp": round(db(tp), 2), "rms_dbfs": round(db(rms), 2),
         "crest_factor_db": round(db(peak) - db(rms), 1), "lufs_integrated": lufs, "loudness_range_lu": lra,

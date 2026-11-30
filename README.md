@@ -85,6 +85,19 @@ Les prods sont enregistrées dans `Documents\Sillon Prods\<nom>\`. Le chat affic
 le dossier. La préécoute sert de maquette : le son final vient des instruments de FL que tu charges sur les channels
 importés.
 
+## Sortie sur les plateformes
+
+`prepare_release` prépare un package conforme aux exigences habituelles des distributeurs. Le package contient :
+- un master WAV 44,1 kHz en 24 bits, avec un true peak inférieur ou égal à -1 dBTP ;
+- un MP3 en 320 kbit/s ;
+- une pochette de 3000×3000 en RGB, fournie ou générée ;
+- les fichiers `metadata.json` et `CHECKLIST.txt` ;
+- les liens vers les distributeurs.
+
+Spotify, Apple Music et Deezer n'acceptent aucun envoi direct d'un particulier. Il faut passer par un distributeur
+(DistroKid, TuneCore, Amuse, CD Baby, RouteNote), avec un compte et une déclaration des droits. C'est toi qui fais
+l'envoi final. Le package est rangé dans `Documents\Sillon Prods\Release - <artiste> - <titre>\`.
+
 ## Données
 
 `%APPDATA%\Sillon` : `sessions/` (conversations), `journal.json` (historique annulable), `memory.json`
