@@ -400,15 +400,34 @@ class Engine:
               "tonalite, notes de basse/808, ligne melodique principale estimee, accords par demi-mesure, batterie "
               "mesure par mesure, sur `bars` mesures a partir de `start_bar` (defaut : premier passage plein). "
               "Les temps des notes sont en beats depuis le debut du passage.",
-              {"source": S, "start_bar": I, "bars": I}, ["source"])
-        def transcribe_reference(source, start_bar=None, bars=8):
-            from . import reference
+              {"source": S, "start_bar": I, "bars": I, "separate": B}, ["source"])
+        def transcribe_reference(source, start_bar=None, bars=8, separate=True):
+            from . import reference, separate as sep, produce
             title = None
             if os.path.exists(source):
                 path = source
             else:
                 path, title = reference.fetch(source, self.data / "references")
-            return reference.transcribe(str(path), start_bar, bars, title or pathlib.Path(str(path)).name)
+            stems = None
+            if separate and sep.available():
+                self.activity = {"tool": "transcribe_reference", "label": "Separation voix/batterie/basse/instruments (IA locale, ~1-3 min)", "args": {}}
+                self.emit("activity", self.activity)
+                stems = sep.separate(path, produce.OUT / "Pistes separees")
+            res = reference.transcribe(str(path), start_bar, bars, title or pathlib.Path(str(path)).name, stems)
+            if stems:
+                res["stems"] = stems
+            return res
+
+        @tool("separate_stems", "control", "Separation de pistes",
+              "Separe un morceau (fichier, lien ou 'artiste titre') en 4 pistes : voix, batterie, basse, instruments "
+              "(IA Demucs en local). Les WAV sont ranges dans Documents/Sillon Prods/Pistes separees, prets a glisser "
+              "dans FL (acapella, instru, etc.).", {"source": S}, ["source"])
+        def separate_stems(source):
+            from . import reference, separate as sep, produce
+            path = source if os.path.exists(source) else reference.fetch(source, self.data / "references")[0]
+            self.activity = {"tool": "separate_stems", "label": "Separation des pistes (IA locale, ~1-3 min)", "args": {}}
+            self.emit("activity", self.activity)
+            return sep.separate(path, produce.OUT / "Pistes separees")
 
         @tool("find_samples", "read", "Recherche de samples",
               "Cherche dans les samples d'origine FL (2700+ : kicks, snares, claps, hats, percs, cymbales, risers, "
@@ -442,8 +461,12 @@ class Engine:
             ref = getattr(self, "last_reference", None)
             if ref and plan.get("match_bands", True) is not False and not isinstance(plan.get("match_bands"), dict):
                 plan["match_bands"] = ref["sound"]["bands_db_rel"]  # cale l'equilibre du master sur la reference
+                st = (ref["sound"] or {}).get("stereo") or {}
+                if st.get("side_to_mid_db") is not None and plan.get("match_side_db") is None:
+                    plan["match_side_db"] = st["side_to_mid_db"]
             res = produce.produce(plan)
             res["match_eq_applied"] = plan.pop("_match_eq_applied", None)
+            res["stereo_width_factor"] = plan.pop("_width_factor", None)
             x, sr = audio.load(res["preview"])
             ana = audio.analyze(x, sr, "Preecoute : %s" % plan.get("name"))
             res["preview_analysis"] = {k: ana.get(k) for k in ("lufs_integrated", "true_peak_dbtp", "crest_factor_db",

@@ -278,10 +278,21 @@ def _step_pitch(seg, fmin, fmax, min_clarity=0.6):
     return float(np.median(tr)) if len(tr) >= 1 else None
 
 
-def transcribe(path, start_bar=None, bars=8, title=None):
-    """Releve bar par bar : basse/808, melodie principale, accords, batterie. Polyphonie = estimation."""
+def _mono(path):
     x, sr = audio.load(path)
-    y = signal.resample_poly(x.mean(1), SR, sr) if sr != SR else x.mean(1)
+    return signal.resample_poly(x.mean(1), SR, sr) if sr != SR else x.mean(1)
+
+
+def transcribe(path, start_bar=None, bars=8, title=None, stems=None):
+    """Releve bar par bar : basse/808, melodie principale, accords, batterie. Avec `stems` (separation Demucs :
+    vocals/drums/bass/other), chaque element est releve sur SA piste : bien plus fiable que sur le mix."""
+    y = _mono(path)
+    if stems:  # tempo et batterie sur la batterie seule
+        y_drums, y_bass, y_other = _mono(stems["drums"]), _mono(stems["bass"]), _mono(stems["other"])
+        n = min(len(y), len(y_drums), len(y_bass), len(y_other))
+        y_full, y = y[:n], y_drums[:n]
+    else:
+        y_full = y
     f, S = stft(y)
     from scipy.ndimage import median_filter as mf
     H, P = mf(S, size=(1, 17)), mf(S, size=(17, 1))
@@ -303,8 +314,8 @@ def transcribe(path, start_bar=None, bars=8, title=None):
     start_bar = max(0, min(int(start_bar), n_bars - 1))
     bars = max(1, min(int(bars), n_bars - start_bar))
     # signaux separes : grave (basse/808) et partie harmonique filtree (melodie)
-    low = signal.sosfilt(signal.butter(4, 220, "low", fs=SR, output="sos"), y)
-    mel = signal.sosfilt(signal.butter(4, [250, 2500], "bandpass", fs=SR, output="sos"), y)
+    low = signal.sosfilt(signal.butter(4, 260, "low", fs=SR, output="sos"), y_bass if stems else y_full)
+    mel = signal.sosfilt(signal.butter(4, [200, 3000], "bandpass", fs=SR, output="sos"), y_other if stems else y_full)
     fps_to_s = HOP / SR
     step_s = period * fps_to_s / 4
     t0 = beats[start_bar * 4] * fps_to_s
@@ -329,7 +340,8 @@ def transcribe(path, start_bar=None, bars=8, title=None):
             row = "".join("x" if v > 0.5 * m and v > np.median(vals) * 1.8 else "." for v in vals)
             rows.append(row)
         drums[name] = rows
-    C = chroma(S, f)
+    fh, Sh = stft(y_other + 0.5 * y_bass) if stems else (f, S)  # harmonie sans batterie ni voix
+    C = chroma(Sh, fh)
     chords = []
     for bb in range(bars):
         a = int(beats[(start_bar + bb) * 4]); z = int(beats[(start_bar + bb) * 4 + 4])
@@ -341,6 +353,7 @@ def transcribe(path, start_bar=None, bars=8, title=None):
         med = np.median(vals)
         bass_p = [None if p is None else p + 12 * round((med - p) / 12) for p in bass_p]
     return {"title": title, "bpm": bpm, "key": key_of(C.sum(1)), "start_bar": start_bar, "bars": bars,
+            "separated": bool(stems),
             "bass_notes": _notes_from_steps(bass_p, 0.25), "melody_notes": _notes_from_steps(mel_p, 0.25, 2),
             "chords_per_half_bar": chords, "drums_per_bar": drums,
             "note": "Releve automatique a partir du mix : la basse et l'accord sont fiables, la melodie est une "

@@ -53,7 +53,7 @@ Pour « fais-moi une prod », « refais un truc dans le style de <lien ou nom> �
 
 ### Refaire un morceau precis (« recopie », « refais cette instru », remake)
 L'utilisateur peut demander de refaire un morceau existant pour s'entrainer ou tester : c'est permis.
-1. `transcribe_reference(source=<titre ou lien>)` : tempo, tonalite, basse/808, melodie estimee, accords, batterie mesure par mesure.
+1. `transcribe_reference(source=<titre ou lien>)` : separe d'abord le morceau (voix/batterie/basse/instruments, IA locale, 1-3 min ; previens l'utilisateur) puis releve chaque element sur SA piste : tempo, tonalite, basse/808, melodie, accords, batterie mesure par mesure. `separated: false` = releve sur le mix (moins fiable).
 2. Reconstruis le plan avec CES notes : `notes` explicites pour la 808 (glides si la basse glisse), la melodie releve (corrige les notes douteuses avec la tonalite et les accords), la progression relevee, les motifs de batterie releves (une section par motif different). Garde le tempo exact (ou son double si le releve donne la moitie).
 3. Compare ensuite (`analyze_audio_file` de ta preecoute avec compare_to = fichier de reference) et corrige.
 4. Dis honnetement ce qui est fidele (tempo, accords, basse) et ce qui est approximatif (melodie dans un mix avec voix). Rappelle en une ligne qu'une sortie publique d'un remake necessite les droits de l'original.
@@ -98,6 +98,9 @@ Pour toute demande de mix vocal (« mixe ma voix », « voix plus aerienne », �
 4. Si `missing_plugins` : `request_user_action` pour les charger (detecte automatiquement), puis relance `mix_vocal`.
 5. Retouches demandees ensuite (« moins de reverb », « plus brillant ») : modifie UN parametre precis avec `set_param` (cible en unites reelles), reecoute (`listen(track=...)`), dis ce qui a change.
 Ne touche jamais a Auto-Tune Pro ni aux plugins tiers sans demande explicite.
+
+## Separation de pistes
+« isole la voix », « je veux l'acapella / l'instru de ce son », « enleve la voix » -> `separate_stems(source)` : voix, batterie, basse, instruments en WAV (dossier Pistes separees, boutons pour les glisser dans FL). Aussi utile pour analyser une voix dans un morceau complet (`analyze_vocal(source=<piste voix>)`).
 
 ## Outils avances
 - « Qu'est-ce qui ne va pas dans mon mix ? » -> `mix_doctor` (ecoute chaque piste isolee, conflits de frequences, diagnostic P1/P2/P3). Presente les P1 d'abord et propose de les corriger ; en mode autonome, corrige les P1 directement.

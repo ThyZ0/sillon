@@ -732,6 +732,14 @@ def render(bp, ev, total_bars):
         mix = master_color(mix, bp["master"])
     if bp.get("match_bands"):  # equilibre spectral cale sur la reference analysee
         mix, bp["_match_eq_applied"] = match_spectrum(mix, bp["match_bands"])
+    if bp.get("match_side_db") is not None:  # largeur stereo calee sur la reference (rapport cotes/centre)
+        mid, side = (mix[:, 0] + mix[:, 1]) / 2, (mix[:, 0] - mix[:, 1]) / 2
+        cur = 20 * np.log10((np.sqrt(np.mean(side ** 2)) + 1e-9) / (np.sqrt(np.mean(mid ** 2)) + 1e-9))
+        k = float(np.clip(10 ** ((float(bp["match_side_db"]) - cur) / 20), 0.5, 2.5))
+        lo = signal.sosfilt(signal.butter(2, 150, "low", fs=SR, output="sos"), side)  # basses gardees au centre
+        side = lo + (side - lo) * k
+        mix = np.stack([mid + side, mid - side], 1)
+        bp["_width_factor"] = round(k, 2)
     mix = master(mix, float(bp.get("target_lufs", -10)))
     return mix, stems, used
 

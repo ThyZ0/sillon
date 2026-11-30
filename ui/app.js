@@ -131,6 +131,15 @@ function renderConv() {
               <div class="btns"><button class="btn alt" data-open="${esc(v.folder)}">Dossier</button></div></div>`).join("");
           } catch { /* ignore */ }
         }
+        if (b.name === "separate_stems" && b.result && !b.error) {
+          try {
+            const st = JSON.parse(b.result);
+            const fr = { vocals: "Voix", drums: "Batterie", bass: "Basse", other: "Instruments" };
+            extra = `<div class="prod"><div class="prod-t">Pistes séparées</div>` + Object.entries(st).map(([k, p]) =>
+              `<div>${esc(fr[k] || k)}</div><audio controls preload="none" src="/api/file?p=${encodeURIComponent(p)}"></audio>
+               <div class="btns"><button class="btn alt" data-reveal="${esc(p)}">Glisser dans FL</button></div>`).join("") + "</div>";
+          } catch { /* ignore */ }
+        }
         if (b.name === "mix_doctor" && b.result && !b.error) {
           try {
             const issues = JSON.parse(b.result).issues || [];
