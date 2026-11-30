@@ -403,6 +403,20 @@ class Engine:
             from . import produce
             return produce.find_samples(role, query, limit)
 
+        @tool("genre_template", "read", "Modele de genre",
+              "Plan de prod COMPLET et fidele a un genre (groove de batterie authentique, kit, sons, harmonie, "
+              "arrangement, mix) : trap, drill, boom bap, lofi, rnb, afro, house, rage, cloud, jersey, pop. `genre` "
+              "accepte aussi un nom d'artiste ou une description (\"drill FR sombre\", \"comme Ninho\"). Personnalise-le "
+              "(melodie ecrite a la main surtout) puis create_production.",
+              {"genre": S, "key": S, "bpm": N, "name": S, "length": {"type": "string", "enum": ["short", "full"]}}, ["genre"])
+        def genre_template(genre, key=None, bpm=None, name=None, length="short"):
+            from . import genres
+            g = genre if genre in genres.GENRES else genres.match(genre)
+            if not g:
+                return {"error": "genre non reconnu", "available": sorted(genres.GENRES),
+                        "hint": "choisis le plus proche, ou analyse une reference avec analyze_reference"}
+            return genres.template(g, key, bpm, name, length)
+
         @tool("create_production", "control", "Production",
               "Compose et produit un morceau COMPLET a partir d'un plan JSON : MIDI multipiste (a importer dans FL), "
               "stems wav et preecoute mixee (samples FL + synthes Sillon), puis l'ANALYSE de la preecoute (et l'ecart "

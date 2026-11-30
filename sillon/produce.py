@@ -98,7 +98,7 @@ _index = None
 def sample_index():
     global _index
     if _index is None:
-        _index = [p for p in PACKS.rglob("*") if p.suffix.lower() in (".wav", ".ogg", ".flac", ".aif", ".aiff")] if PACKS.exists() else []
+        _index = [p for p in PACKS.rglob("*") if p.suffix.lower() in (".wav", ".ogg", ".flac", ".aif", ".aiff", ".wv")] if PACKS.exists() else []
     return _index
 
 
@@ -481,6 +481,9 @@ def expand(bp):
                 for rep in range(0, total, length):
                     for st, vel, roll in steps:
                         s16 = rep + st
+                        # variation : roll de hats en fin de chaque 4e mesure (evite la boucle mecanique)
+                        if drums.get("variation", True) and inst == "hat" and not roll and s16 % 16 == 12                                 and (s16 // 16) % 4 == 3:
+                            roll = 3
                         if s16 >= total or (sec.get("fill", True) and s16 >= total - 4 and inst in ("kick", "snare", "clap") and si < len(sections) - 1):
                             continue
                         t0 = start + sw(s16 % 16) + (s16 // 16) * 4
@@ -565,6 +568,14 @@ def expand(bp):
                             ev.setdefault(name, []).append((start + s, min(float(n["length"]), nb * 4 - s), int(n["pitch"]),
                                                             int(n.get("velocity", 100)), n.get("slide")))
         bar += nb
+    hum = float(bp.get("humanize", 1.0))
+    if hum:
+        bass = {t["name"] for t in tracks_cfg if t.get("role") == "bass"}
+        for name, notes in ev.items():
+            if name in GM_DRUM or name in bass or name == "riser":
+                continue
+            ev[name] = [(max(0.0, s + rng.gauss(0, 0.01 * hum)), d, p, max(1, min(127, v + int(rng.gauss(0, 6 * hum)))), x)
+                        for s, d, p, v, x in notes]
     return ev, markers, bar
 
 
