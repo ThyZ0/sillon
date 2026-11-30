@@ -85,6 +85,22 @@ Les prods sont enregistrées dans `Documents\Sillon Prods\<nom>\`. Le chat affic
 le dossier. La préécoute sert de maquette : le son final vient des instruments de FL que tu charges sur les channels
 importés.
 
+## Outils avancés
+
+- **Mix Doctor** (`mix_doctor`) : mesure toutes les pistes, écoute le master, puis écoute chaque piste isolée.
+  Il calcule les conflits de fréquences entre pistes, en donnant la priorité à la voix, et rend un diagnostic
+  classé P1, P2, P3 : problème, preuve, action.
+- **EQ de correspondance** (`match_eq`) : donne les corrections d'EQ pour rapprocher ton son d'une référence.
+- **Variantes** (`create_variations`) : jusqu'à 4 directions d'une même prod, chacune avec un lecteur dans le chat.
+- **Analyse de voix** (`analyze_vocal`) : tonalité chantée, tessiture, justesse en cents, et réglage de Pitcher
+  conseillé.
+- **Vocal chops, textures, couleur du master** dans les prods : les 47 voix des packs FL, du vinyle, de la bande,
+  de la pluie, plus des réglages lofi, warmth et width.
+- **Vigie** : pendant la lecture, Sillon prévient tout seul si le master sature et propose de corriger.
+- **Dictée vocale** : bouton micro dans la barre de saisie, s'il est disponible.
+- **Instance de test isolée** : `SILLON_PORT=7390 SILLON_NO_MIDI=1 SILLON_DATA=... SILLON_OUT=...
+  pythonw -m sillon --headless`. Elle ne touche ni au port MIDI ni aux données de l'instance principale.
+
 ## Sortie sur les plateformes
 
 `prepare_release` prépare un package conforme aux exigences habituelles des distributeurs. Le package contient :
