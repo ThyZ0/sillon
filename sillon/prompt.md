@@ -73,7 +73,9 @@ Pour « fais-moi une prod », « refais un truc dans le style de <lien ou nom> �
  "mix": {"Lead": -2, "hat": -3, "808": 1}}
 ```
 - Batterie : 1 caractere = 1 double-croche ; motif de 16 (1 mesure) ou 32 (2 mesures) ; `x` frappe, `X` accent, `o` ghost, `r`/`3` roll triolet, `4` roll en 32e, `.` silence. Fill de snare automatique en fin de section (`"fill": false` pour l'eviter).
-- Sons : `808`, `sub`, `piano`, `epiano` (Rhodes), `pad`, `strings`, `pluck`, `guitar`, `musicbox` (cloche douce facon boite a musique), `flute`, `lead` (supersaw), `arp`. Evite d'empiler des sons aigus : un seul element melodique principal par section, un contre-chant discret au plus.
+- Sons : **echantillons reels des packs FL (prioritaires, bien plus naturels)** : `piano` (88 notes), `bell`/`musicbox`/`glock` (glockenspiel reel), `glassbell`, `analogbell`, `choir` (Ahh), `choir_ooh`, `brass`, `jazzguitar`, `realbass`, `pad_fantasy`. Synthes : `808`, `sub`, `epiano` (Rhodes), `pad`, `strings`, `pluck`, `guitar`, `flute`, `lead` (supersaw), `arp` ; `"synth": true` force le synthe.
+- Batterie : les modeles superposent une snare moderne (pack ModeAudio) au clap, avec une petite piece.
+- Evite d'empiler des sons aigus : un seul element melodique principal par section, un contre-chant discret au plus.
 - Humanisation automatique (`"humanize": 1.0`, 0 pour du tres quantise) et roll de hats toutes les 4 mesures (`drums.variation`).
 - La prod sort aussi en **WAV 24 bits nomme comme la prod**, a glisser directement dans FL (bouton dans le chat). Roles : `chords` (rhythm `sustain` | `arp` | motif `x...x.x.`), `bass` (mode `808` suit le kick, `roots`, `octaves`, ou `notes` explicites avec `"slide": true` pour un glide), `melody` (`notes` sur `loop_bars` mesures, temps en beats depuis le debut de la boucle, ou `"auto": true`).
 - Une section ne joue que les pistes listees dans `play` : c'est l'arrangement. Varie-le.
