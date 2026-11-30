@@ -35,7 +35,8 @@ class Conversation:
             raise RuntimeError("Claude Code (commande `claude`) introuvable : installe-le et connecte-toi une fois.")
         mcp = self.engine.data / "mcp.json"
         mcp.write_text(json.dumps({"mcpServers": {"sillon": {
-            "command": sys.executable, "args": ["-m", "sillon.mcp_proxy"], "env": {"PYTHONPATH": str(ROOT)}}}}), "utf-8")
+            "command": sys.executable, "args": ["-m", "sillon.mcp_proxy"], "env": {"PYTHONPATH": str(ROOT),
+            "SILLON_URL": "http://127.0.0.1:%s" % os.environ.get("SILLON_PORT", "7377")}}}}), "utf-8")
         work = self.engine.data / "workspace"
         work.mkdir(exist_ok=True)
         cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",

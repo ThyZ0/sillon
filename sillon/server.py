@@ -15,7 +15,7 @@ from .engine import Engine, FL_USER
 
 ROOT = pathlib.Path(__file__).parent.parent
 UI = ROOT / "ui"
-PORT = 7377
+PORT = int(__import__("os").environ.get("SILLON_PORT", "7377"))
 PORT_NAME = "Sillon"
 
 
@@ -35,6 +35,8 @@ class App:
         self.bridge = Bridge()
         self.port_error = None
         try:
+            if __import__("os").environ.get("SILLON_NO_MIDI"):
+                raise OSError("instance de test : pas de port MIDI")
             # le port MIDI vit dans un processus gardien : redemarrer l'app ne coupe pas FL
             from .portkeeper import KeeperClient
             self.port = KeeperClient(self.bridge.feed)

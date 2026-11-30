@@ -16,7 +16,7 @@ from scipy import signal
 
 SR = 44100
 PACKS = pathlib.Path(r"C:\Program Files\Image-Line\FL Studio 21\Data\Patches\Packs")
-OUT = pathlib.Path(os.environ.get("USERPROFILE", ".")) / "Documents" / "Sillon Prods"
+OUT = pathlib.Path(os.environ.get("SILLON_OUT") or pathlib.Path(os.environ.get("USERPROFILE", ".")) / "Documents" / "Sillon Prods")
 NOTE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 MAJOR, MINOR = [0, 2, 4, 5, 7, 9, 11], [0, 2, 3, 5, 7, 8, 10]
 ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7}

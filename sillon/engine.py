@@ -14,7 +14,7 @@ from .fl import FL, SLOTS, where
 from .journal import Journal
 from .knowledge import Memory, plugin_inventory, project_key
 
-DATA = pathlib.Path(os.environ.get("APPDATA", ".")) / "Sillon"
+DATA = pathlib.Path(os.environ.get("SILLON_DATA") or pathlib.Path(os.environ.get("APPDATA", ".")) / "Sillon")
 FL_USER = pathlib.Path(os.environ.get("USERPROFILE", "")) / "Documents" / "Image-Line" / "FL Studio"
 MODES = ("analyse", "execution", "autonome")
 
