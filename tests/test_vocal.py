@@ -64,3 +64,16 @@ def test_verdict_detects_improvement():
     after = audio.analyze(fake_voice(boxy=False, sibilant=False), SR)
     v = vocal.verdict(before, after, st)
     assert v["sibilance"][1] <= v["sibilance"][0]
+
+
+def test_param_resolution_real_fl21_french_names():
+    # noms exacts lus sur FL 21.2.3 en francais (accents combines inclus)
+    comp = [{"index": i, "name": n, "display": d} for i, (n, d) in enumerate(
+        [("Seuil", "-3.0 dB"), ("Ratio", "8.1 : 1"), ("Gain", "0.0 dB"), ("Attaque", "9.2 ms"), ("Relâchement", "200 ms"), ("Type", "Vintage")])]
+    rev = [{"index": i, "name": n, "display": d} for i, (n, d) in enumerate(
+        [("Coupure des basses fréquences", "75Hz"), ("Coupe haut", "2.8kHz"), ("Pré-délai", "78ms"),
+         ("Taille de la pièce", "89"), ("Diffusion", "100"), ("Temps de descente", "3.4sec"), ("Etouffement d'aigus", "3.5kHz"),
+         ("Multiplicateur de basses", "118%"), ("Croisement", "255Hz"), ("Séparation stéréo", "Original"),
+         ("Niveau de dry", "100%"), ("Niveau des premières réflexions", "102%"), ("Niveau de wet", "69%")])]
+    assert [vocal.find_param(comp, k, u) for k, u in (("comp_threshold", "db"), ("comp_ratio", None), ("comp_attack", "ms"), ("comp_release", "ms"))] == [0, 1, 3, 4]
+    assert [vocal.find_param(rev, k, u) for k, u in (("rev_lowcut", "hz"), ("rev_predelay", "ms"), ("rev_decay", "s"), ("rev_wet", None), ("rev_highcut", "hz"))] == [0, 2, 5, 12, 1]

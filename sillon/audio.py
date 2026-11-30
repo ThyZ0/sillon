@@ -173,6 +173,8 @@ def pitch_track(mono, sr, fmin=70, fmax=1000):
         # interpolation parabolique du pic
         a, b, c = ac[k - 1], ac[k], ac[k + 1] if k + 1 < n else ac[k]
         off = 0.5 * (a - c) / (a - 2 * b + c) if (a - 2 * b + c) != 0 else 0
+        if not np.isfinite(off) or k + off <= 0:
+            continue
         f0 = sr / (k + off)
         out.append((69 + 12 * np.log2(f0 / 440), float(ac[k])))
     return out

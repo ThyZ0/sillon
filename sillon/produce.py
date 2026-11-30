@@ -686,11 +686,17 @@ def render(bp, ev, total_bars):
             if cfg.get("sample"):  # instrument a base de sample (vocal chop, texture jouee...)
                 spath, smp = pick_sample(None, cfg["sample"], seed)
                 used[inst] = spath or "AUCUN SAMPLE pour '%s' : synthe '%s' utilise" % (cfg["sample"], sound)
+            from . import instruments
+            sampled = smp is None and cfg.get("synth") is not True and instruments.available(sound)
+            if sampled:
+                used[inst] = "echantillon FL : %s" % sound
             last = None
             for s, d, p, v, slide in sorted(notes):
                 i = int(s * spb * SR)
                 if smp is not None:
                     y = pitched_sample(smp, p, d * spb, v, int(cfg.get("root", 60)))
+                elif sampled:  # vrai instrument echantillonne des packs FL (prioritaire sur le synthe)
+                    y = instruments.render(sound, p, d * spb, v)
                 else:
                     y = synth(sound, p, d * spb, v, glide_from=last if slide else None)
                 seg = y[: max(0, length - i)]
@@ -702,6 +708,8 @@ def render(bp, ev, total_bars):
                          "guitar", "flute") and cfg.get("reverb", 0.25):
                 wet = signal.fftconvolve(buf, reverb_ir(2.2 if sound in ("pad", "strings") else 1.5), axes=0)[:length]
                 buf = buf + wet * float(cfg.get("reverb", 0.25))
+        if inst in ("snare", "clap"):  # petite piece autour de la snare : moins "sample sec", plus de profondeur
+            buf = buf + signal.fftconvolve(buf, reverb_ir(0.7, seed=4), axes=0)[:length] * 0.12
         stems[inst] = buf * 10 ** (float(mixcfg.get(inst, 0)) / 20)
     # sidechain : les pistes tenues respirent avec le kick
     if bp.get("sidechain", True) and "kick" in ev:

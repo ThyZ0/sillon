@@ -162,8 +162,19 @@ def match(text):
     return None
 
 
+# snares modernes (pack ModeAudio) superposees au clap / a la snare d'origine : plus de corps et de claquant
+MODERN_SNARE = {"trap": "Power Snare 20", "drill": "Fracture Snare 07", "boom bap": "Hyper GoldenDays Snare 02",
+                "lofi": "MA Cirrus Snare", "rnb": "Hyper WinterBeach Snare 01", "afro": "HouseGen Snare 03",
+                "house": "HouseGen Snare 09", "rage": "Power CrunchSnare 05", "cloud": "MA SnowSteps Snare",
+                "jersey": "HouseGen Snare 07", "pop": "Power Snare 11"}
+
+
 def template(genre, key=None, bpm=None, name=None, length="short", seed=7):
     g = copy.deepcopy(GENRES[genre])
+    g["kit"]["snare"] = MODERN_SNARE.get(genre, g["kit"].get("snare"))
+    for pat in g["patterns"].values():  # la snare double le clap quand le genre n'en a pas
+        if "snare" not in pat and "clap" in pat:
+            pat["snare"] = pat["clap"]
     full = [t["name"] for t in g["tracks"]]
     plan = {"name": name or "Prod %s" % genre, "bpm": bpm or g["bpm"], "key": key or g["key"], "swing": g["swing"],
             "seed": seed, "target_lufs": g["lufs"], "progression": g["progression"], "sidechain": g.get("sidechain", True),

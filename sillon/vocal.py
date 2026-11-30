@@ -49,28 +49,34 @@ def pick_style(text):
 
 
 # ---------------------------------------------------------------- reconnaissance des parametres (FR / EN)
-PARAM_KEYS = {
+PARAM_KEYS = {  # motifs SANS accents (les noms sont normalises), FR + EN ; verifies sur FL 21 en francais
     "comp_threshold": r"seuil|threshold",
     "comp_ratio": r"ratio",
     "comp_attack": r"attaque|attack",
-    "comp_release": r"rel[aâ]ch|release",
-    "comp_gain": r"^gain|gain de sortie|output|makeup",
-    "rev_wet": r"r[ée]verb|wet|mouill|niveau r[ée]v",
-    "rev_dry": r"^sec|dry",
-    "rev_decay": r"d[ée]clin|decay|dur[ée]e",
-    "rev_predelay": r"pr[ée].?d[ée]lai|pre.?delay",
+    "comp_release": r"relach|release",
+    "comp_gain": r"^gain|output|makeup",
+    "rev_wet": r"niveau de wet|^wet|mouill|reverb level",
+    "rev_dry": r"niveau de dry|^dry|^sec",
+    "rev_decay": r"temps de descente|declin|decay|duree",
+    "rev_predelay": r"pre.?delai|pre.?delay",
     "rev_size": r"taille|size",
-    "rev_lowcut": r"coupe.?bas|low.?cut|basses coup",
-    "rev_highcut": r"coupe.?haut|high.?cut|aigus coup",
+    "rev_lowcut": r"coupure des basses|coupe.?bas|low.?cut",
+    "rev_highcut": r"coupe.?haut|high.?cut",
 }
+
+
+def plain(text):
+    """'Relâchement' (meme avec accents combines) -> 'relachement'."""
+    import unicodedata
+    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
 
 
 def find_param(params, key, unit=None):
     """params = sortie de plugin_params. Renvoie l'index du parametre correspondant, ou None."""
-    rx = re.compile(PARAM_KEYS[key], re.I)
-    cands = [p for p in params if rx.search(p["name"] or "")]
+    rx = re.compile(PARAM_KEYS[key])
+    cands = [p for p in params if rx.search(plain(p["name"]))]
     if unit:
-        with_unit = [p for p in cands if unit in (p.get("display") or "").lower()]
+        with_unit = [p for p in cands if unit in plain(p.get("display"))]
         cands = with_unit or cands
     return cands[0]["index"] if cands else None
 
