@@ -414,6 +414,44 @@ def master_color(x, cfg):
     return x
 
 
+def biquad(kind, f0, gain_db, q=0.9):
+    """Filtres RBJ (cookbook) : 'peak', 'lowshelf', 'highshelf' -> sos."""
+    A = 10 ** (gain_db / 40)
+    w = 2 * np.pi * min(f0, SR * 0.45) / SR
+    cw, sw = np.cos(w), np.sin(w)
+    alpha = sw / (2 * q)
+    if kind == "peak":
+        b = [1 + alpha * A, -2 * cw, 1 - alpha * A]
+        a = [1 + alpha / A, -2 * cw, 1 - alpha / A]
+    else:
+        sq = 2 * np.sqrt(A) * alpha
+        if kind == "lowshelf":
+            b = [A * ((A + 1) - (A - 1) * cw + sq), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - sq)]
+            a = [(A + 1) + (A - 1) * cw + sq, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - sq]
+        else:
+            b = [A * ((A + 1) + (A - 1) * cw + sq), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - sq)]
+            a = [(A + 1) - (A - 1) * cw + sq, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - sq]
+    return np.array([[b[0] / a[0], b[1] / a[0], b[2] / a[0], 1.0, a[1] / a[0], a[2] / a[0]]])
+
+
+def match_spectrum(x, target_bands, strength=0.7, passes=2):
+    """EQ du master vers l'equilibre spectral d'une reference (bandes relatives de audio.analyze)."""
+    from .audio import analyze
+    from .doctor import match_eq
+    applied = []
+    for _ in range(passes):
+        cur = analyze(x[: SR * 60], SR).get("bands_db_rel", {})
+        eq = match_eq(cur, target_bands, strength)
+        if not eq:
+            break
+        for e in eq:
+            kind = {"low shelf": "lowshelf", "high shelf": "highshelf"}.get(e["type"], "peak")
+            sos = biquad(kind, e["freq_hz"], e["gain_db"], 0.7 if kind != "peak" else e["q"])
+            x = signal.sosfilt(sos, x, axis=0)
+        applied.append(eq)
+    return x, applied
+
+
 def reverb_ir(seconds=1.8, seed=1):
     rng = np.random.default_rng(seed)
     n = int(seconds * SR)
@@ -684,6 +722,8 @@ def render(bp, ev, total_bars):
     mix = signal.sosfilt(signal.butter(2, 28, "high", fs=SR, output="sos"), mix, axis=0)
     if bp.get("master"):
         mix = master_color(mix, bp["master"])
+    if bp.get("match_bands"):  # equilibre spectral cale sur la reference analysee
+        mix, bp["_match_eq_applied"] = match_spectrum(mix, bp["match_bands"])
     mix = master(mix, float(bp.get("target_lufs", -10)))
     return mix, stems, used
 

@@ -424,7 +424,11 @@ class Engine:
               {"plan": {"type": "object"}}, ["plan"])
         def create_production(plan):
             from . import produce
+            ref = getattr(self, "last_reference", None)
+            if ref and plan.get("match_bands", True) is not False and not isinstance(plan.get("match_bands"), dict):
+                plan["match_bands"] = ref["sound"]["bands_db_rel"]  # cale l'equilibre du master sur la reference
             res = produce.produce(plan)
+            res["match_eq_applied"] = plan.pop("_match_eq_applied", None)
             x, sr = audio.load(res["preview"])
             ana = audio.analyze(x, sr, "Preecoute : %s" % plan.get("name"))
             res["preview_analysis"] = {k: ana.get(k) for k in ("lufs_integrated", "true_peak_dbtp", "crest_factor_db",
@@ -572,10 +576,34 @@ class Engine:
                     applied.append({"what": s["what"], "error": str(e)})
             if position is not None:
                 self.bridge.call("transport", "setSongPos", float(position))
-            wet_before = None
             after = vocal_measure(track, seconds, False)
+            # place dans la prod : sonie voix seule vs prod sans la voix -> fader vers l'ecart vise par le style
+            placement = None
+            try:
+                b = self.bridge
+                if position is not None:
+                    b.call("transport", "setSongPos", float(position))
+                was_muted = b.call("mixer", "isTrackMuted", track)
+                b.call("mixer", "muteTrack", track, 1)
+                try:
+                    beat = T["listen"]["fn"](seconds=seconds)
+                finally:
+                    b.call("mixer", "muteTrack", track, int(bool(was_muted)))
+                v_l, b_l = after.get("lufs_integrated"), beat.get("lufs_integrated")
+                if v_l is not None and b_l is not None:
+                    want = vocal.STYLES[p["style"]]["vs_beat_db"]
+                    delta = max(-6.0, min(6.0, (b_l + want) - v_l))
+                    cur = b.call("mixer", "getTrackVolume", track, 1)
+                    placement = {"voice_lufs": v_l, "beat_lufs": b_l, "target_gap_db": want, "fader_change_db": round(delta, 1)}
+                    if abs(delta) >= 0.8 and cur > -60:
+                        r = self.fl.set_track(track, volume_db=cur + delta,
+                                              why="voix %.1f LUFS vs prod %.1f LUFS : ecart vise %+.1f dB (%s)" % (v_l, b_l, want, p["style"]))
+                        placement["applied"] = r["changes"]
+            except FLError as e:
+                placement = {"error": str(e)}
             res = {"style": p["style"], "applied": applied, "missing_plugins": p["missing_plugins"],
                    "unresolved": p["unresolved"], "verdict": vocal.verdict(dry, after, p["style"]),
+                   "placement_in_beat": placement,
                    "note": "Snapshot pris avant : `undo` annule tout le mix vocal."}
             return res
 
