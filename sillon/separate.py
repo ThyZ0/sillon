@@ -27,8 +27,10 @@ def separate(path, out_root: pathlib.Path, model="htdemucs", timeout=1800):
     key = hashlib.sha1((str(path.resolve()) + str(path.stat().st_size)).encode()).hexdigest()[:10]
     folder = out_root / ("%s - %s" % (path.stem[:50], key))
     done = {s: folder / ("%s.wav" % NAMES_FR[s]) for s in STEMS}
+    instru = folder / "instru (sans voix).wav"
     if all(p.exists() for p in done.values()):
-        return {s: str(p) for s, p in done.items()}
+        _instru(done, instru)
+        return dict({s: str(p) for s, p in done.items()}, instrumental=str(instru))
     if not available():
         raise RuntimeError("separation indisponible : installe demucs (pip install demucs) et torch")
     work = out_root / "_demucs"
@@ -45,4 +47,16 @@ def separate(path, out_root: pathlib.Path, model="htdemucs", timeout=1800):
         src.rmdir()
     except OSError:
         pass
-    return {s: str(p) for s, p in done.items()}
+    _instru(done, instru)
+    return dict({s: str(p) for s, p in done.items()}, instrumental=str(instru))
+
+
+def _instru(done, out):
+    """Instru sans voix = batterie + basse + instruments (pour une cover, ou pour comparer un remake)."""
+    if out.exists():
+        return
+    import soundfile as sf
+    parts = [sf.read(str(done[s]), always_2d=True, dtype="float32") for s in ("drums", "bass", "other")]
+    n = min(len(x) for x, _ in parts)
+    mix = sum(x[:n] for x, _ in parts)
+    sf.write(str(out), mix, parts[0][1], subtype="PCM_24")

@@ -397,19 +397,24 @@ def texture(kind, length, level_db, seed=5):
 
 
 def master_color(x, cfg):
-    """lofi (0..1) : filtre + reduction de bits + saturation ; width (0..2) : largeur stereo ; warmth (0..1)."""
-    lofi = float(cfg.get("lofi", 0))
+    """Couleur globale DOSEE (une saturation sur tout le mix a plein niveau = son ecrase, vecu en vrai) :
+    lofi (0..1) : filtre + legere reduction de bits ; warmth (0..1) : saturation douce EN PARALLELE, a niveau maitrise ;
+    width (0..2) : largeur stereo (basses gardees au centre)."""
+    lofi = min(float(cfg.get("lofi", 0)), 1.0)
     if lofi > 0:
-        x = np.stack([lowpass(x[:, c], 16000 - 9000 * lofi) for c in range(2)], 1)
-        bits = 16 - 6 * lofi
-        q = 2 ** bits
+        x = np.stack([lowpass(x[:, c], 16000 - 7000 * lofi) for c in range(2)], 1)
+        q = 2 ** (16 - 3 * lofi)
         x = np.round(x * q) / q
-    if cfg.get("warmth"):
-        d = 1 + 3 * float(cfg["warmth"])
-        x = np.tanh(x * d) / np.tanh(d)
+    w = min(float(cfg.get("warmth", 0) or 0), 1.0)
+    if w > 0:
+        pk = np.abs(x).max() + 1e-9
+        y = x / pk * 0.5  # niveau maitrise avant saturation
+        sat = np.tanh(y * (1 + 2 * w)) / np.tanh(1 + 2 * w) * 0.5
+        x = (y * (1 - 0.5 * w) + sat * 0.5 * w) / 0.5 * pk  # melange parallele, niveau d'origine
     if cfg.get("width") is not None:
         mid, side = (x[:, 0] + x[:, 1]) / 2, (x[:, 0] - x[:, 1]) / 2
-        side = side * float(cfg["width"])
+        lo = signal.sosfilt(signal.butter(2, 150, "low", fs=SR, output="sos"), side)
+        side = lo + (side - lo) * float(cfg["width"])
         x = np.stack([mid + side, mid - side], 1)
     return x
 
@@ -744,14 +749,39 @@ def render(bp, ev, total_bars):
     return mix, stems, used
 
 
-def master(x, target_lufs):
+def limiter(x, ceiling_db=-1.0, lookahead_ms=5.0, release_ms=80.0):
+    """Limiteur a anticipation : le gain baisse AVANT la crete puis remonte doucement (pas de distorsion
+    de saturation). Plafond en true peak (sur-echantillonnage x4)."""
+    from scipy.ndimage import maximum_filter1d
+    ceil = 10 ** (ceiling_db / 20)
+    la = int(lookahead_ms * SR / 1000)
+    env = maximum_filter1d(np.abs(x).max(1), size=2 * la + 1)
+    gain = np.minimum(1.0, ceil / (env + 1e-12))
+    # relache : le gain remonte avec une constante de temps release_ms (filtre a 1 pole sur la remontee)
+    a = np.exp(-1.0 / (release_ms * SR / 1000))
+    g_db = 20 * np.log10(gain)
+    sm = signal.lfilter([1 - a], [1, -a], g_db)
+    g = 10 ** (np.minimum(g_db, sm) / 20)
+    y = x * g[:, None]
+    tp = np.abs(signal.resample_poly(y, 4, 1, axis=0)).max()
+    if tp > ceil:
+        y *= ceil / tp * 0.995
+    return y, float(-np.percentile(np.minimum(g_db, sm), 1))
+
+
+def master(x, target_lufs, max_reduction_db=5.0):
+    """Sonie visee SANS ecraser : si la cible demande plus de `max_reduction_db` de limitation, on vise moins fort."""
     from .audio import loudness
     lufs, _, _ = loudness(x, SR)
-    if lufs is not None:
-        x = x * 10 ** ((target_lufs - lufs) / 20)
-    # limiteur doux : saturation tanh au-dessus de -1 dBFS
-    ceil = 10 ** (-1 / 20)
-    return np.tanh(x / ceil) * ceil
+    if lufs is None:
+        return x
+    gain_db = target_lufs - lufs
+    for _ in range(6):
+        y, gr = limiter(x * 10 ** (gain_db / 20))
+        if gr <= max_reduction_db:
+            return y
+        gain_db -= gr - max_reduction_db  # trop de limitation : on recule d'autant
+    return y
 
 
 def write_midi(bp, ev, markers, path):

@@ -55,7 +55,8 @@ Pour « fais-moi une prod », « refais un truc dans le style de <lien ou nom> �
 L'utilisateur peut demander de refaire un morceau existant pour s'entrainer ou tester : c'est permis.
 1. `transcribe_reference(source=<titre ou lien>)` : separe d'abord le morceau (voix/batterie/basse/instruments, IA locale, 1-3 min ; previens l'utilisateur) puis releve chaque element sur SA piste : tempo, tonalite, basse/808, melodie, accords, batterie mesure par mesure. `separated: false` = releve sur le mix (moins fiable).
 2. Reconstruis le plan avec CES notes : `notes` explicites pour la 808 (glides si la basse glisse), la melodie releve (corrige les notes douteuses avec la tonalite et les accords), la progression relevee, les motifs de batterie releves (une section par motif different). Garde le tempo exact (ou son double si le releve donne la moitie).
-3. Compare ensuite (`analyze_audio_file` de ta preecoute avec compare_to = fichier de reference) et corrige.
+3. Compare ensuite ta preecoute a l'INSTRU SANS VOIX de l'original (`stems.instrumental` renvoye par le releve), pas au morceau complet : la voix fausse la comparaison des aigus et du volume. Corrige et relance.
+   Fige le kit : donne des noms de samples precis dans `drums.kit` (trouves avec `find_samples`) pour que chaque version garde les memes sons ; change un seul element a la fois entre deux versions.
 4. Dis honnetement ce qui est fidele (tempo, accords, basse) et ce qui est approximatif (melodie dans un mix avec voix). Rappelle en une ligne qu'une sortie publique d'un remake necessite les droits de l'original.
 
 ### Format du plan (`create_production`)
@@ -88,7 +89,7 @@ L'utilisateur peut demander de refaire un morceau existant pour s'entrainer ou t
 - Une section ne joue que les pistes listees dans `play` : c'est l'arrangement. Varie-le.
 - Piste a base de sample : `{"name": "Chop", "role": "melody", "sample": "Laurie Webb Ahh", "root": 60, "notes": [...]}` -> vocal chops joues a la hauteur des notes (47 voix dans les packs FL : `find_samples(query="Laurie Webb")`).
 - `"texture": {"type": "vinyl" | "tape" | "rain", "level_db": -30}` : ambiance sous tout le morceau (lo-fi, cloud, ambient).
-- `"master": {"lofi": 0..1, "warmth": 0..1, "width": 0..2}` : couleur globale (filtre + bits, saturation douce, largeur stereo).
+- `"master": {"lofi": 0..1, "warmth": 0..1, "width": 0..2}` : couleur globale. **Avec parcimonie** : seulement si le style l'exige (lo-fi, boom bap poussiereux), et legere (warmth <= 0.25, lofi <= 0.3). Sans demande explicite, n'en mets pas : une couleur master trop forte rend tout sature. Le volume final est gere par un limiteur propre (plafond -1 dBTP, 5 dB de limitation max) : vise -9 a -11 LUFS, pas plus fort.
 
 ## Mix de voix : REGLE PRINCIPALE
 Pour toute demande de mix vocal (« mixe ma voix », « voix plus aerienne », « corrige ma voix ») : **n'improvise jamais de reglages a la main.**

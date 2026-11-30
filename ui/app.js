@@ -134,7 +134,7 @@ function renderConv() {
         if (b.name === "separate_stems" && b.result && !b.error) {
           try {
             const st = JSON.parse(b.result);
-            const fr = { vocals: "Voix", drums: "Batterie", bass: "Basse", other: "Instruments" };
+            const fr = { vocals: "Voix (acapella)", drums: "Batterie", bass: "Basse", other: "Instruments", instrumental: "Instru complète sans voix" };
             extra = `<div class="prod"><div class="prod-t">Pistes séparées</div>` + Object.entries(st).map(([k, p]) =>
               `<div>${esc(fr[k] || k)}</div><audio controls preload="none" src="/api/file?p=${encodeURIComponent(p)}"></audio>
                <div class="btns"><button class="btn alt" data-reveal="${esc(p)}">Glisser dans FL</button></div>`).join("") + "</div>";
